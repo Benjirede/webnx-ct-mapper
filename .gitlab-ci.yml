@@ -21,7 +21,7 @@ deploy_production:
     - if: $CI_COMMIT_BRANCH == "main"
   script:
     - cd /opt/webnx-ct-mapper
-    - git pull origin main
+    - git pull https://github.com/Benjirede/webnx-ct-mapper.git main
     - make run
 
 verify_health:
