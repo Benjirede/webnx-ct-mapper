@@ -8,12 +8,12 @@ cleanup() {
   if [ -f "$COOKIE_JAR" ]; then
     # Empty TEST-SRC and TEST-DST first in case a mid-test failure left one occupied, then delete both
     for SLOT in TEST-SRC TEST-DST; do
-      VER=$(curl -s -b "$COOKIE_JAR" http://localhost:3000/api/layout-data | grep -o "\"id\":\"$SLOT\"[^}]*" | grep -o '"version":[0-9]*' | cut -d':' -f2)
+      VER=$(curl -s -b "$COOKIE_JAR" http://localhost:3001/api/layout-data | grep -o "\"id\":\"$SLOT\"[^}]*" | grep -o '"version":[0-9]*' | cut -d':' -f2)
       if [ -n "$VER" ]; then
-        curl -s -b "$COOKIE_JAR" -X POST http://localhost:3000/api/layout-data \
+        curl -s -b "$COOKIE_JAR" -X POST http://localhost:3001/api/layout-data \
           -H "Content-Type: application/json" \
           -d "{\"id\":\"$SLOT\",\"isOccupied\":false,\"projectId\":\"\",\"notes\":\"\",\"status\":\"empty\",\"version\":$VER}" > /dev/null
-        curl -s -b "$COOKIE_JAR" -X DELETE "http://localhost:3000/api/layout-data?id=$SLOT" \
+        curl -s -b "$COOKIE_JAR" -X DELETE "http://localhost:3001/api/layout-data?id=$SLOT" \
           -H "X-Admin-PIN: 1234" > /dev/null
       fi
     done
@@ -26,13 +26,13 @@ echo "🐳 KICKING OFF PRODUCTION DOCKER IMAGE INTEGRATION SUITE..."
 echo "--------------------------------------------------------"
 
 echo "🔐 TEST 0: Verifying auth guard and acquiring session cookie..."
-UNAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3000/api/layout-data)
+UNAUTH_CODE=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/layout-data)
 if [ "$UNAUTH_CODE" != "401" ]; then
   echo "❌ TEST 0 FAILED: Expected 401 Unauthorized without session cookie, got $UNAUTH_CODE."
   exit 1
 fi
 
-LOGIN_RES=$(curl -s -c "$COOKIE_JAR" -X POST http://localhost:3000/api/auth/login \
+LOGIN_RES=$(curl -s -c "$COOKIE_JAR" -X POST http://localhost:3001/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"WebNXAdmin2026!"}')
 
@@ -46,15 +46,15 @@ echo ""
 echo "📡 TEST 1: Provisioning temporary test pallets (TEST-SRC & TEST-DST) and verifying DB layer..."
 # Clear any leftover test slots from an interrupted prior run
 cleanup
-curl -s -c "$COOKIE_JAR" -X POST http://localhost:3000/api/auth/login \
+curl -s -c "$COOKIE_JAR" -X POST http://localhost:3001/api/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username":"admin","password":"WebNXAdmin2026!"}' > /dev/null
 
-CREATE_SRC=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3000/api/layout-data \
+CREATE_SRC=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3001/api/layout-data \
   -H "Content-Type: application/json" \
   -d '{"action":"create","id":"TEST-SRC","bayId":"bay1","itemType":"pallet","xPos":5,"yPos":5,"widthCells":1,"heightCells":1}')
 
-CREATE_DST=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3000/api/layout-data \
+CREATE_DST=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3001/api/layout-data \
   -H "Content-Type: application/json" \
   -d '{"action":"create","id":"TEST-DST","bayId":"bay1","itemType":"pallet","xPos":15,"yPos":5,"widthCells":1,"heightCells":1}')
 
@@ -63,7 +63,7 @@ if ! echo "$CREATE_SRC" | grep -q '"success":true' || ! echo "$CREATE_DST" | gre
   exit 1
 fi
 
-INITIAL_DATA=$(curl -s -b "$COOKIE_JAR" http://localhost:3000/api/layout-data)
+INITIAL_DATA=$(curl -s -b "$COOKIE_JAR" http://localhost:3001/api/layout-data)
 CURRENT_VER=$(echo "$INITIAL_DATA" | grep -o '"id":"TEST-SRC"[^}]*' | grep -o '"version":[0-9]*' | cut -d':' -f2)
 
 if [ -z "$CURRENT_VER" ]; then
@@ -76,7 +76,7 @@ echo ""
 
 echo "🛡️  TEST 2: Firing a stale update write payload to force a 409 Concurrency Lock..."
 STALE_VER=$((CURRENT_VER - 1))
-STALE_RES=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3000/api/layout-data \
+STALE_RES=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3001/api/layout-data \
   -H "Content-Type: application/json" \
   -d "{\"id\":\"TEST-SRC\",\"isOccupied\":true,\"projectId\":\"9999\",\"notes\":\"Stale write\",\"version\":$STALE_VER}")
 
@@ -90,7 +90,7 @@ fi
 echo ""
 
 echo "🔄 TEST 3: Submitting valid version token ($CURRENT_VER) to modify asset metadata..."
-VALID_RES=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3000/api/layout-data \
+VALID_RES=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3001/api/layout-data \
   -H "Content-Type: application/json" \
   -d "{\"id\":\"TEST-SRC\",\"isOccupied\":true,\"projectId\":\"7777\",\"notes\":\"WebNX Production Node\",\"version\":$CURRENT_VER}")
 
@@ -104,7 +104,7 @@ fi
 echo ""
 
 echo "🧱 TEST 4: Executing single-transaction atomic move from TEST-SRC to vacant TEST-DST..."
-MOVE_RES=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3000/api/layout-data \
+MOVE_RES=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3001/api/layout-data \
   -H "Content-Type: application/json" \
   -d '{"action":"move_pallet","sourceId":"TEST-SRC","targetId":"TEST-DST"}')
 
@@ -117,7 +117,7 @@ fi
 echo ""
 
 echo "📜 TEST 5: Fetching server audit log timeline..."
-AUDIT_RES=$(curl -s -b "$COOKIE_JAR" http://localhost:3000/api/audit-log)
+AUDIT_RES=$(curl -s -b "$COOKIE_JAR" http://localhost:3001/api/audit-log)
 if ! echo "$AUDIT_RES" | grep -q '^\['; then
   echo "❌ TEST 5 FAILED: Expected JSON array from /api/audit-log, got: $(echo "$AUDIT_RES" | head -c 200)"
   exit 1

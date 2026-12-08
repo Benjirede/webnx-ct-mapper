@@ -1,18 +1,24 @@
 # =========================================================================
-# STAGE 1: LOCAL WORKSPACE EXPORTER (BYPASSES NETWORK DOWNLOADS)
+# STAGE 1: BUILDER
 # =========================================================================
 FROM node:22-alpine AS builder
 WORKDIR /app
 
-# Copy your locally pre-compiled dependencies and source files directly
-COPY node_modules ./node_modules
+# 1. Install build tools required for better-sqlite3 native compilation
+RUN apk add --no-cache python3 make g++
+
+# 2. Copy dependency manifests and install packages
+COPY package*.json ./
+RUN npm ci
+
+# 3. Copy all source files (including next.config.ts)
 COPY . .
 
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
-# Compile the standalone production Next.js build bundle
-RUN npm run build
+# 4. Limit Next.js build workers to 1 to prevent SQLITE_BUSY locks, then build
+RUN node -e 'const fs=require("fs"); let c=fs.readFileSync("next.config.ts","utf8"); fs.writeFileSync("next.config.ts", c.replace("output:", "experimental: { cpus: 1 },\n  output:"));' && npm run build
 
 # =========================================================================
 # STAGE 2: RUNTIME CONTAINER ENGINE
@@ -28,7 +34,6 @@ RUN adduser --system --uid 1001 nextjs
 
 RUN mkdir -p /app/data && chown -R nextjs:nodejs /app/data
 
-# Pull the compiled code output from Stage 1 into the minimal execution layers
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
@@ -38,7 +43,7 @@ USER nextjs
 EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
-
 ENV DATABASE_URL=/app/data/webnx_floor.db
 
 CMD ["node", "server.js"]
+
