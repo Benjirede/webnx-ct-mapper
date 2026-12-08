@@ -1,0 +1,16 @@
+name: Deploy to cicd-sandbox
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    steps:
+      - name: Backup database, pull latest code, and rebuild container
+        run: |
+          cd /opt/webnx-ct-mapper
+          ./backup-db.sh
+          git pull origin main
+          make run
