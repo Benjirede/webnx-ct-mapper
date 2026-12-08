@@ -102,9 +102,14 @@ try {
 // 3. Seed ONLY your Admin Account (must_change_password = 0 so test-image.sh works cleanly)
 const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
 if (userCount.count === 0) {
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (!adminPassword && process.env.npm_lifecycle_event !== 'build') {
+    throw new Error('ADMIN_PASSWORD environment variable is required to seed the initial admin account');
+  }
+
   db.prepare(
     'INSERT OR IGNORE INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, ?, 0)'
-  ).run('admin', hashPassword('WebNXAdmin2026!'), 'supervisor');
+  ).run('admin', hashPassword(adminPassword || 'build-placeholder'), 'supervisor');
 
   db.prepare("UPDATE users SET role = 'supervisor', must_change_password = 0 WHERE username = 'admin'").run();
 }

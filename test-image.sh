@@ -1,5 +1,7 @@
 #!/bin/bash
 set -e
+if [ -f .env ]; then set -a; source .env; set +a; fi
+LOGIN_PAYLOAD=$(python3 -c 'import os, json; print(json.dumps({"username": "admin", "password": os.environ.get("ADMIN_PASSWORD", "")}))')
 
 COOKIE_JAR="/tmp/webnx_test_cookies.txt"
 rm -f "$COOKIE_JAR"
@@ -34,7 +36,7 @@ fi
 
 LOGIN_RES=$(curl -s -c "$COOKIE_JAR" -X POST http://localhost:3001/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"WebNXAdmin2026!"}')
+  -d "$LOGIN_PAYLOAD")
 
 if ! echo "$LOGIN_RES" | grep -q '"success":true'; then
   echo "❌ TEST 0 FAILED: Authentication failed: $LOGIN_RES"
@@ -48,7 +50,7 @@ echo "📡 TEST 1: Provisioning temporary test pallets (TEST-SRC & TEST-DST) and
 cleanup
 curl -s -c "$COOKIE_JAR" -X POST http://localhost:3001/api/auth/login \
   -H "Content-Type: application/json" \
-  -d '{"username":"admin","password":"WebNXAdmin2026!"}' > /dev/null
+  -d "$LOGIN_PAYLOAD" > /dev/null
 
 CREATE_SRC=$(curl -s -b "$COOKIE_JAR" -X POST http://localhost:3001/api/layout-data \
   -H "Content-Type: application/json" \
