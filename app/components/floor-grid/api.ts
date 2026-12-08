@@ -43,14 +43,8 @@ export async function postSlot(payload: object): Promise<{
 }
 
 export async function deleteSlot(itemId: string): Promise<{ ok: boolean; error?: string }> {
-  const pin = window.prompt("Enter Admin PIN to delete this slot:");
-  if (!pin) {
-    return { ok: false, error: "Delete cancelled" };
-  }
-
   const res = await fetch(`${ENDPOINT}?id=${encodeURIComponent(itemId)}`, {
     method: "DELETE",
-    headers: { "X-Admin-PIN": pin },
   });
 
   const data = await res.json().catch(() => null) as { error?: unknown } | null;

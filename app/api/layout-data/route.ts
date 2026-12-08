@@ -17,12 +17,6 @@ import {
   MAX_PROJECT_NAME_LENGTH,
 } from "@/app/components/floor-grid/types";
 
-const SECRET_ADMIN_PIN = process.env.ADMIN_PIN || "";
-
-function verifyAdminPermission(req: Request): boolean {
-  return req.headers.get("X-Admin-PIN") === SECRET_ADMIN_PIN;
-}
-
 /**
  * Shelf support: adds the columns below to existing databases the first time this route loads.
  *   levels                       -> shelves/racks: how many levels they have
@@ -468,7 +462,7 @@ export async function DELETE(request: Request) {
     const actor = session?.username || request.headers.get("x-user-name") || "system";
 
     if (!targetId) return NextResponse.json({ error: "Missing locator: 'id'" }, { status: 400 });
-    if (!verifyAdminPermission(request)) return NextResponse.json({ error: "Access Denied: Invalid credentials" }, { status: 401 });
+    if (!session || session.role !== "supervisor") return NextResponse.json({ error: "Access Denied: Supervisor role required" }, { status: 403 });
 
     const executionResult = db.transaction(() => {
       const activeRecord = db.prepare('SELECT * FROM pallet_slots WHERE id = ?').get(targetId) as any;
