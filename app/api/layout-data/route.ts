@@ -17,7 +17,7 @@ import {
   MAX_PROJECT_NAME_LENGTH,
 } from "@/app/components/floor-grid/types";
 
-const SECRET_ADMIN_PIN = "1234";
+const SECRET_ADMIN_PIN = process.env.ADMIN_PIN || "";
 
 function verifyAdminPermission(req: Request): boolean {
   return req.headers.get("X-Admin-PIN") === SECRET_ADMIN_PIN;

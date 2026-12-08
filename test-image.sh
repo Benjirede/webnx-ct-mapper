@@ -16,7 +16,7 @@ cleanup() {
           -H "Content-Type: application/json" \
           -d "{\"id\":\"$SLOT\",\"isOccupied\":false,\"projectId\":\"\",\"notes\":\"\",\"status\":\"empty\",\"version\":$VER}" > /dev/null
         curl -s -b "$COOKIE_JAR" -X DELETE "http://localhost:3001/api/layout-data?id=$SLOT" \
-          -H "X-Admin-PIN: 1234" > /dev/null
+          -H "X-Admin-PIN: $ADMIN_PIN" > /dev/null
       fi
     done
     rm -f "$COOKIE_JAR"

@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import db, { hashPassword } from '@/app/lib/db';
 import { verifySession } from '@/app/lib/auth';
 
-const DEFAULT_PILOT_PASSWORD = 'Dontgivethis10ut';
+const DEFAULT_PILOT_PASSWORD = process.env.DEFAULT_PILOT_PASSWORD || '';
 
 export async function POST(request: Request) {
   const cookieStore = await cookies();
