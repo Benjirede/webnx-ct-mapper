@@ -1,0 +1,35 @@
+stages:
+  - backup
+  - deploy
+  - verify
+
+backup_database:
+  stage: backup
+  tags:
+    - cicd-sandbox
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - cd /opt/webnx-ct-mapper
+    - ./backup-db.sh
+
+deploy_production:
+  stage: deploy
+  tags:
+    - cicd-sandbox
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - cd /opt/webnx-ct-mapper
+    - git pull origin main
+    - make run
+
+verify_health:
+  stage: verify
+  tags:
+    - cicd-sandbox
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  script:
+    - curl -fsSI http://127.0.0.1:3001 | grep -q "307\|200"
+    - echo "✅ Production container is healthy!"
