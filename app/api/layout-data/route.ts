@@ -462,7 +462,9 @@ export async function DELETE(request: Request) {
     const actor = session?.username || request.headers.get("x-user-name") || "system";
 
     if (!targetId) return NextResponse.json({ error: "Missing locator: 'id'" }, { status: 400 });
-    if (!session || session.role !== "supervisor") return NextResponse.json({ error: "Access Denied: Supervisor role required" }, { status: 403 });
+    if (!session || (session.role !== "supervisor" && session.role !== "admin")) {
+      return NextResponse.json({ error: "Access Denied: Supervisor or Admin role required" }, { status: 403 });
+    }
 
     const executionResult = db.transaction(() => {
       const activeRecord = db.prepare('SELECT * FROM pallet_slots WHERE id = ?').get(targetId) as any;

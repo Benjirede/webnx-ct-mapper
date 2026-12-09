@@ -63,7 +63,7 @@ export default function AdminPanel({
     fetch("/api/auth/me")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data?.role === "supervisor" || data?.username === "admin") {
+        if (data?.role === "admin") {
           setIsSupervisor(true);
         }
       })

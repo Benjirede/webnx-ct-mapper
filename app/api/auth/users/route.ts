@@ -10,8 +10,8 @@ export async function POST(request: Request) {
   const token = cookieStore.get('webnx_session')?.value;
   const session = await verifySession(token);
 
-  if (!session || (session.role !== 'supervisor' && session.username !== 'admin')) {
-    return NextResponse.json({ error: 'Supervisor role required to add testers' }, { status: 403 });
+  if (!session || session.role !== 'admin') {
+    return NextResponse.json({ error: 'Admin role required to add testers' }, { status: 403 });
   }
 
   try {

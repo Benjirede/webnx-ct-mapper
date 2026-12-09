@@ -109,9 +109,9 @@ if (userCount.count === 0) {
 
   db.prepare(
     'INSERT OR IGNORE INTO users (username, password_hash, role, must_change_password) VALUES (?, ?, ?, 0)'
-  ).run('admin', hashPassword(adminPassword || 'build-placeholder'), 'supervisor');
+  ).run('admin', hashPassword(adminPassword || 'build-placeholder'), 'admin');
 
-  db.prepare("UPDATE users SET role = 'supervisor', must_change_password = 0 WHERE username = 'admin'").run();
+  db.prepare("UPDATE users SET role = 'admin', must_change_password = 0 WHERE username = 'admin'").run();
 }
 
 // Flush old tracking states to migrate configuration rows smoothly
