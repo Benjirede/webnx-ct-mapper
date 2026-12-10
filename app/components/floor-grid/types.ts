@@ -13,6 +13,13 @@ export interface GridFootprint {
   heightCells: number;
 }
 
+export interface ShelfPlacement {
+  shelfId: string;
+  level: number;
+  column: number;
+  row: number;
+}
+
 export const FLOOR_ITEM_TYPES = [
   "pallet",
   "walking-lane",

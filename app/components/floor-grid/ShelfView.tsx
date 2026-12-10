@@ -26,17 +26,21 @@ interface Props {
   selectedId: string | null;
   query: string;
   isAdminMode: boolean;
+  isPlacingItem: boolean;
+  selectedShelfPlacement: { level: number; column: number; row: number } | null;
   scale: number;
   canvasWidth: number;
   canvasHeight: number;
   onClose: () => void;
   onSelect: (slot: PhysicalPallet) => void;
   onDropPallet: (sourceId: string, level: number, column: number, row: number) => void;
+  onSelectShelfSlot: (level: number, column: number, row: number) => void;
+  onDragEnter: () => void;
 }
 
 export default function ShelfView({
-  shelf, contents, selectedId, query, scale, canvasWidth, canvasHeight,
-  onClose, onSelect, onDropPallet,
+  shelf, contents, selectedId, query, isAdminMode, isPlacingItem, selectedShelfPlacement,
+  scale, canvasWidth, canvasHeight, onClose, onSelect, onDropPallet, onSelectShelfSlot, onDragEnter,
 }: Props) {
   const levelCount = Math.max(1, getLevelCount(shelf));
   const [level, setLevel] = useState(1);
@@ -139,7 +143,9 @@ export default function ShelfView({
   const byCell = new Map(levelContents.map((pallet) => [`${pallet.cellColumn},${pallet.cellRow}`, pallet]));
 
   const hint =
-    contents.length === 0
+    isAdminMode && isPlacingItem
+      ? "Select an open slot to create a pallet directly in this shelf."
+      : contents.length === 0
       ? "Drag an occupied pallet from the floor into an open slot."
       : "Drag pallets between slots, or drop them on open floor to take them out.";
 
@@ -147,6 +153,7 @@ export default function ShelfView({
     <div
       ref={panelRef}
       data-no-pan
+      onDragEnter={onDragEnter}
       onDragOver={(e) => e.stopPropagation()}
       onDrop={(e) => e.stopPropagation()}
       role="region"
@@ -222,6 +229,9 @@ export default function ShelfView({
             const pallet = byCell.get(key);
             const isHover = hoverCell === key;
             const palletStatus = pallet?.status ?? "empty";
+            const isSelectedPlacement = selectedShelfPlacement?.level === activeLevel &&
+              selectedShelfPlacement.column === column &&
+              selectedShelfPlacement.row === row;
 
             return (
               <div
@@ -287,6 +297,20 @@ export default function ShelfView({
                         <span className={slotStyles.palletProjectId}>ID: {pallet.projectId}</span>
                       )}
                     </div>
+                  </button>
+                ) : isAdminMode && (isPlacingItem || isSelectedPlacement) ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectShelfSlot(activeLevel, column, row)}
+                    disabled={!isPlacingItem}
+                    aria-label={`Select level ${activeLevel}, column ${column + 1}, row ${row + 1}`}
+                    className={`h-full w-full rounded-sm text-[9px] font-semibold transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-400 ${
+                      isSelectedPlacement
+                        ? "bg-emerald-400/30 text-emerald-100 ring-2 ring-inset ring-emerald-400"
+                        : "text-gray-500 hover:bg-emerald-400/15 hover:text-emerald-200"
+                    } disabled:cursor-default`}
+                  >
+                    {isSelectedPlacement ? "Selected" : "Select"}
                   </button>
                 ) : (
                   <span className="select-none text-[9px] text-gray-600">Open</span>

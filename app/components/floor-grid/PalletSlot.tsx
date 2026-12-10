@@ -25,11 +25,15 @@ interface Props {
   onPalletDrop: (sourceId: string, target: PhysicalPallet) => void;
   onItemDragStart: (slot: PhysicalPallet) => void;
   onItemDragEnd: () => void;
+  onItemPointerDown: (event: React.PointerEvent<HTMLButtonElement>, slot: PhysicalPallet) => void;
+  onItemPointerMove: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onItemPointerUp: (event: React.PointerEvent<HTMLButtonElement>) => void;
 }
 
 export default function PalletSlot({
   slot, isAdminMode, isSelected, matchesSearch, scale, storedCount, isExpanded,
   onSelect, onPalletDrop, onItemDragStart, onItemDragEnd,
+  onItemPointerDown, onItemPointerMove, onItemPointerUp,
 }: Props) {
   const levelCount = getLevelCount(slot);
   const isContainer = levelCount > 0;
@@ -92,8 +96,18 @@ export default function PalletSlot({
           ? `${PALLET_STATUS_LABELS[status]}${slot.projectId ? ` · ${slot.projectId}` : ""}`
           : undefined}
         onClick={() => onSelect(slot)}
-        draggable={isAdminMode || (slot.itemType === "pallet" && slot.isOccupied)}
+        draggable={!isAdminMode && slot.itemType === "pallet" && slot.isOccupied}
         onDragStart={handleDragStart}
+        onPointerDown={(event) => {
+          if (isAdminMode) onItemPointerDown(event, slot);
+        }}
+        onPointerMove={(event) => {
+          if (isAdminMode) onItemPointerMove(event);
+        }}
+        onPointerUp={(event) => {
+          if (isAdminMode) onItemPointerUp(event);
+        }}
+        onPointerCancel={onItemDragEnd}
         style={{
           width: `${Math.max(32, slot.widthCells * CELL_WIDTH - 8)}px`,
           height: `${Math.max(28, slot.heightCells * CELL_HEIGHT - 8)}px`,

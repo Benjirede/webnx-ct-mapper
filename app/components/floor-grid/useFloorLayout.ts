@@ -9,6 +9,7 @@ import {
   type FloorItemType,
   type GridFootprint,
   type PalletStatus,
+  type ShelfPlacement,
   matchesSearchQuery,
 } from "./types";
 import { deleteSlot, fetchLayout, postSlot } from "./api";
@@ -24,6 +25,7 @@ export function useFloorLayout() {
   const [canvasSize, setCanvasSize] = useState<CanvasSize>({ width: 0, height: 0 });
   const [isPlacingItem, setIsPlacingItem] = useState(false);
   const [pendingFootprint, setPendingFootprint] = useState<GridFootprint | null>(null);
+  const [pendingShelfPlacement, setPendingShelfPlacement] = useState<ShelfPlacement | null>(null);
   const [expandedShelfId, setExpandedShelfId] = useState<string | null>(null);
 
   const bayItems = slots.filter((slot) => slot.bayId === activeBay);
@@ -42,6 +44,26 @@ export function useFloorLayout() {
   const placementAvailable = pendingFootprint
     ? Boolean(getPositionForFootprint(activeSlots, activeBay, pendingFootprint))
     : false;
+  const activeShelves = activeSlots.filter((slot) => hasLevels(slot.itemType));
+  const shelfPlacementAvailable = pendingShelfPlacement
+    ? Boolean(activeShelves.some((shelf) => {
+        if (shelf.id !== pendingShelfPlacement.shelfId) return false;
+        if (
+          pendingShelfPlacement.level < 1 ||
+          pendingShelfPlacement.level > getLevelCount(shelf) ||
+          pendingShelfPlacement.column < 0 ||
+          pendingShelfPlacement.column >= shelf.widthCells ||
+          pendingShelfPlacement.row < 0 ||
+          pendingShelfPlacement.row >= shelf.heightCells
+        ) return false;
+        return !slots.some((slot) =>
+          slot.parentId === shelf.id &&
+          slot.level === pendingShelfPlacement.level &&
+          slot.cellColumn === pendingShelfPlacement.column &&
+          slot.cellRow === pendingShelfPlacement.row
+        );
+      }))
+    : false;
 
   const countStored = (shelfId: string) =>
     slots.reduce((total, slot) => (slot.parentId === shelfId ? total + 1 : total), 0);
@@ -56,6 +78,7 @@ export function useFloorLayout() {
     setActiveBay(bay);
     setSelectedSlot(null);
     setPendingFootprint(null);
+    setPendingShelfPlacement(null);
     setIsPlacingItem(false);
     setExpandedShelfId(null);
   };
@@ -70,6 +93,7 @@ export function useFloorLayout() {
   const toggleAdminMode = () => {
     setIsAdminMode((prev) => !prev);
     setPendingFootprint(null);
+    setPendingShelfPlacement(null);
     setIsPlacingItem(false);
     setExpandedShelfId(null);
   };
@@ -78,13 +102,36 @@ export function useFloorLayout() {
   const selectSlot = (slot: PhysicalPallet) => {
     setSelectedSlot(slot);
     if (hasLevels(slot.itemType)) {
+      setPendingShelfPlacement(null);
       setExpandedShelfId((prev) => (prev === slot.id ? null : slot.id));
     }
   };
 
   const clearSelection = () => setSelectedSlot(null);
 
-  const closeShelf = () => setExpandedShelfId(null);
+  const closeShelf = () => {
+    setExpandedShelfId(null);
+    setPendingShelfPlacement(null);
+  };
+
+  const selectShelfSlot = (level: number, column: number, row: number) => {
+    if (!isPlacingItem || !expandedShelfId) return;
+    const shelf = activeShelves.find((slot) => slot.id === expandedShelfId);
+    if (!shelf) return;
+    if (
+      level < 1 || level > getLevelCount(shelf) ||
+      column < 0 || column >= shelf.widthCells ||
+      row < 0 || row >= shelf.heightCells ||
+      slots.some((slot) =>
+        slot.parentId === shelf.id &&
+        slot.level === level &&
+        slot.cellColumn === column &&
+        slot.cellRow === row
+      )
+    ) return;
+    setPendingShelfPlacement({ shelfId: shelf.id, level, column, row });
+    setIsPlacingItem(false);
+  };
 
   const deleteZone = async (itemId: string): Promise<{ ok: boolean; error?: string }> => {
     const target = slots.find((slot) => slot.id === itemId);
@@ -170,6 +217,7 @@ export function useFloorLayout() {
     footprint: GridFootprint,
     levels?: number,
     status: PalletStatus = "empty",
+    shelfPlacement?: ShelfPlacement,
   ) => {
     if (!newId.trim()) return false;
     const finalId = newId.trim().toUpperCase();
@@ -179,10 +227,35 @@ export function useFloorLayout() {
       return false;
     }
 
-    const position = getPositionForFootprint(activeSlots, activeBay, footprint);
-    if (!position) {
-      alert("That pallet footprint is out of bounds or overlaps an existing slot.");
-      return false;
+    let position: { xPos: number; yPos: number } | null;
+    if (shelfPlacement) {
+      const shelf = activeShelves.find((slot) => slot.id === shelfPlacement.shelfId);
+      if (
+        itemType !== "pallet" ||
+        !shelf ||
+        shelfPlacement.level < 1 ||
+        shelfPlacement.level > getLevelCount(shelf) ||
+        shelfPlacement.column < 0 ||
+        shelfPlacement.column >= shelf.widthCells ||
+        shelfPlacement.row < 0 ||
+        shelfPlacement.row >= shelf.heightCells ||
+        slots.some((slot) =>
+          slot.parentId === shelf.id &&
+          slot.level === shelfPlacement.level &&
+          slot.cellColumn === shelfPlacement.column &&
+          slot.cellRow === shelfPlacement.row
+        )
+      ) {
+        alert("That shelf slot is unavailable. Choose another open slot.");
+        return false;
+      }
+      position = { xPos: shelf.xPos, yPos: shelf.yPos };
+    } else {
+      position = getPositionForFootprint(activeSlots, activeBay, footprint);
+      if (!position) {
+        alert("That pallet footprint is out of bounds or overlaps an existing slot.");
+        return false;
+      }
     }
 
     const brandNew: PhysicalPallet = {
@@ -192,10 +265,18 @@ export function useFloorLayout() {
       status: itemType === "pallet" ? status : undefined,
       widthCells: footprint.widthCells,
       heightCells: footprint.heightCells,
-      isOccupied: false,
+      isOccupied: Boolean(shelfPlacement),
       projectId: "",
       notes: "",
       ...(hasLevels(itemType) ? { levels: levels ?? DEFAULT_LEVEL } : {}),
+      ...(shelfPlacement
+        ? {
+            parentId: shelfPlacement.shelfId,
+            level: shelfPlacement.level,
+            cellColumn: shelfPlacement.column,
+            cellRow: shelfPlacement.row,
+          }
+        : {}),
       ...position,
     };
     try {
@@ -208,6 +289,7 @@ export function useFloorLayout() {
       setSlots((prev) => [...prev, brandNew]);
       setSelectedSlot(brandNew);
       setPendingFootprint(null);
+      setPendingShelfPlacement(null);
       setIsPlacingItem(false);
       return true;
     } catch (error) {
@@ -217,17 +299,35 @@ export function useFloorLayout() {
   };
 
   /** xPct / yPct are raw canvas percentages; placement snaps to the nearest open cell. */
-  const moveZone = async (sourceId: string, xPct: number, yPct: number) => {
+  const moveZone = async (
+    sourceId: string,
+    xPct: number,
+    yPct: number,
+    widthCells: number,
+    heightCells: number,
+  ) => {
     const target = slots.find((s) => s.id === sourceId);
     if (!target || target.parentId) return;
+    if (hasLevels(target.itemType)) {
+      setSelectedSlot(null);
+      setExpandedShelfId(null);
+    }
 
-    const position = findNearestOpenPosition(activeSlots, canvasSize, activeBay, xPct, yPct, sourceId, target);
+    const position = findNearestOpenPosition(
+      activeSlots,
+      canvasSize,
+      activeBay,
+      xPct,
+      yPct,
+      sourceId,
+      { widthCells, heightCells },
+    );
     if (!position) {
       alert("No open pallet-sized location is available on the floor layout.");
       return;
     }
 
-    const updated = { ...target, bayId: activeBay, ...position };
+    const updated = { ...target, bayId: activeBay, widthCells, heightCells, ...position };
     try {
       const result = await postSlot(updated);
       if (!result.ok) {
@@ -247,7 +347,9 @@ export function useFloorLayout() {
         }
         return slot;
       }));
-      setSelectedSlot((prev) => prev?.id === sourceId ? saved : prev);
+      if (!hasLevels(target.itemType)) {
+        setSelectedSlot((prev) => prev?.id === sourceId ? saved : prev);
+      }
     } catch (error) {
       alert(`Unable to move item: ${error instanceof Error ? error.message : "Network error"}`);
     }
@@ -444,18 +546,23 @@ export function useFloorLayout() {
     isPlacingItem,
     pendingFootprint,
     placementAvailable,
+    pendingShelfPlacement,
+    shelfPlacementAvailable,
     setCanvasSize,
     setSearchQuery,
     setPendingFootprint,
     startItemPlacement: () => {
       setPendingFootprint(null);
+      setPendingShelfPlacement(null);
       setIsPlacingItem(true);
     },
     cancelPalletPlacement: () => {
       setPendingFootprint(null);
+      setPendingShelfPlacement(null);
       setIsPlacingItem(false);
     },
     finishItemPlacement: () => setIsPlacingItem(false),
+    selectShelfSlot,
     selectSlot,
     clearSelection,
     closeShelf,

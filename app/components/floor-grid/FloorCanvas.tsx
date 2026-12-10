@@ -11,6 +11,7 @@ import {
   type PalletStatus,
   type PhysicalPallet,
   type GridFootprint,
+  type ShelfPlacement,
 } from "./types";
 import PalletSlot from "./PalletSlot";
 import FloorNav from "./FloorNav";
@@ -75,7 +76,13 @@ interface Props {
   onSelect: (slot: PhysicalPallet) => void;
   onClearSelection: () => void;
   onPalletDrop: (sourceId: string, target: PhysicalPallet) => void;
-  onZoneMove: (sourceId: string, xPct: number, yPct: number) => void;
+  onZoneMove: (
+    sourceId: string,
+    xPct: number,
+    yPct: number,
+    widthCells: number,
+    heightCells: number,
+  ) => void;
   onCanvasSizeChange: (size: CanvasSize) => void;
   isPlacingItem: boolean;
   pendingFootprint: GridFootprint | null;
@@ -87,6 +94,8 @@ interface Props {
   onCloseShelf: () => void;
   onShelfPalletDrop: (sourceId: string, xPct: number, yPct: number) => void;
   onShelfDrop: (sourceId: string, shelfId: string, level: number, column: number, row: number) => void;
+  selectedShelfPlacement: ShelfPlacement | null;
+  onSelectShelfSlot: (level: number, column: number, row: number) => void;
 }
 
 export default function FloorCanvas({
@@ -95,6 +104,7 @@ export default function FloorCanvas({
   isInspectorOpen, onToggleInspector, activeBay, onBayChange, onSelect, onClearSelection, onPalletDrop, onZoneMove, onCanvasSizeChange,
   isPlacingItem, pendingFootprint, placementAvailable, onFootprintChange, onFinishPlacement,
   shelfContents, expandedShelfId, onCloseShelf, onShelfDrop, onShelfPalletDrop,
+  selectedShelfPlacement, onSelectShelfSlot,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -109,6 +119,16 @@ export default function FloorCanvas({
   const [zoomLevel, setZoomLevel] = useState(100);
   const [draggedSlot, setDraggedSlot] = useState<PhysicalPallet | null>(null);
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
+  const [rotationQuarterTurns, setRotationQuarterTurns] = useState(0);
+  const lastDragPositionRef = useRef<{ xPct: number; yPct: number } | null>(null);
+  const pointerDragRef = useRef<{
+    pointerId: number;
+    slotId: string;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressItemClickRef = useRef<string | null>(null);
   const [isFloorLegendOpen, setIsFloorLegendOpen] = useState(true);
   const gridSize = getBayGridSize(activeBay);
   const fitScale = isFullscreen && viewportWidth > 0
@@ -233,6 +253,49 @@ export default function FloorCanvas({
     return () => zoomControls.removeEventListener("wheel", handleWheel);
   }, []);
 
+  useEffect(() => {
+    if (!draggedSlot || !isAdminMode || draggedSlot.parentId) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+      if ((event.target as HTMLElement | null)?.closest("input, textarea, select")) return;
+
+      event.preventDefault();
+      setRotationQuarterTurns((current) => {
+        const direction = event.key === "ArrowRight" || event.key === "ArrowUp" ? 1 : -1;
+        const next = (current + direction + 4) % 4;
+        const rotated = next % 2 === 1;
+        const widthCells = rotated ? draggedSlot.heightCells : draggedSlot.widthCells;
+        const heightCells = rotated ? draggedSlot.widthCells : draggedSlot.heightCells;
+        const position = lastDragPositionRef.current;
+        const canvas = canvasRef.current;
+
+        if (position && canvas) {
+          const nearest = findNearestOpenPosition(
+            slots,
+            { width: canvas.clientWidth, height: canvas.clientHeight },
+            activeBay,
+            position.xPct,
+            position.yPct,
+            draggedSlot.id,
+            { widthCells, heightCells },
+          );
+          setDropPreview({
+            xPct: nearest?.xPos ?? position.xPct,
+            yPct: nearest?.yPos ?? position.yPct,
+            widthCells,
+            heightCells,
+            isValid: nearest !== null,
+          });
+        }
+        return next;
+      });
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activeBay, draggedSlot, isAdminMode, slots]);
+
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDropPreview(null);
@@ -248,16 +311,33 @@ export default function FloorCanvas({
     const xPct = ((e.clientX - rect.left - canvasRef.current.clientLeft) / canvasRef.current.clientWidth) * 100;
     const yPct = ((e.clientY - rect.top - canvasRef.current.clientTop) / canvasRef.current.clientHeight) * 100;
     // Zones are repositioned in blueprint mode; a shelved pallet dropped on open floor is taken off its shelf.
-    if (isZoneMove) onZoneMove(sourceId, xPct, yPct);
+    if (isZoneMove) {
+      const draggedItem = draggedSlot ?? slots.find((slot) => slot.id === sourceId);
+      const rotated = rotationQuarterTurns % 2 === 1;
+      const widthCells = rotated ? draggedItem?.heightCells ?? 1 : draggedItem?.widthCells ?? 1;
+      const heightCells = rotated ? draggedItem?.widthCells ?? 1 : draggedItem?.heightCells ?? 1;
+      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells);
+    }
     else onShelfPalletDrop(sourceId, xPct, yPct);
+    setRotationQuarterTurns(0);
+    lastDragPositionRef.current = null;
   };
 
   const handleCanvasDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
+    updateDropPreview(e.clientX, e.clientY);
+  };
+
+  const updateDropPreview = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
     if (!canvas || !draggedSlot) return;
 
-    const targetElement = (e.target as HTMLElement).closest<HTMLElement>("[data-floor-slot-id]");
+    const elementAtPoint = document.elementFromPoint(clientX, clientY);
+    if (elementAtPoint?.closest("[data-no-pan]")) {
+      setDropPreview(null);
+      return;
+    }
+    const targetElement = elementAtPoint?.closest<HTMLElement>("[data-floor-slot-id]");
     const targetSlot = targetElement
       ? slots.find((slot) => slot.id === targetElement.dataset.floorSlotId)
       : undefined;
@@ -284,8 +364,12 @@ export default function FloorCanvas({
 
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const xPct = Math.max(0, Math.min(100, (e.clientX - rect.left) / rect.width * 100));
-    const yPct = Math.max(0, Math.min(100, (e.clientY - rect.top) / rect.height * 100));
+    const xPct = Math.max(0, Math.min(100, (clientX - rect.left) / rect.width * 100));
+    const yPct = Math.max(0, Math.min(100, (clientY - rect.top) / rect.height * 100));
+    lastDragPositionRef.current = { xPct, yPct };
+    const rotated = rotationQuarterTurns % 2 === 1;
+    const widthCells = rotated ? draggedSlot.heightCells : draggedSlot.widthCells;
+    const heightCells = rotated ? draggedSlot.widthCells : draggedSlot.heightCells;
     const nearest = findNearestOpenPosition(
       slots,
       { width: rect.width, height: rect.height },
@@ -293,15 +377,81 @@ export default function FloorCanvas({
       xPct,
       yPct,
       draggedSlot.id,
-      draggedSlot,
+      { widthCells, heightCells },
     );
     setDropPreview({
       xPct: nearest?.xPos ?? xPct,
       yPct: nearest?.yPos ?? yPct,
-      widthCells: draggedSlot.widthCells,
-      heightCells: draggedSlot.heightCells,
+      widthCells,
+      heightCells,
       isValid: nearest !== null,
     });
+  };
+
+  const handleItemPointerDown = (event: React.PointerEvent<HTMLButtonElement>, slot: PhysicalPallet) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    pointerDragRef.current = {
+      pointerId: event.pointerId,
+      slotId: slot.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      moved: false,
+    };
+    setDraggedSlot(slot);
+    setDropPreview(null);
+    setRotationQuarterTurns(0);
+    lastDragPositionRef.current = null;
+  };
+
+  const handleItemPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const drag = pointerDragRef.current;
+    if (drag?.pointerId !== event.pointerId) return;
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 4) {
+      drag.moved = true;
+    }
+    updateDropPreview(event.clientX, event.clientY);
+  };
+
+  const handleItemPointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (pointerDragRef.current?.pointerId !== event.pointerId) return;
+    const canvas = canvasRef.current;
+    const rect = canvas?.getBoundingClientRect();
+    const sourceId = pointerDragRef.current.slotId;
+    const draggedItem = draggedSlot ?? slots.find((slot) => slot.id === sourceId);
+    const elementAtPoint = document.elementFromPoint(event.clientX, event.clientY);
+    if (pointerDragRef.current.moved) {
+      suppressItemClickRef.current = sourceId;
+      window.setTimeout(() => {
+        if (suppressItemClickRef.current === sourceId) suppressItemClickRef.current = null;
+      }, 0);
+    }
+
+    if (
+      canvas &&
+      rect &&
+      event.clientX >= rect.left &&
+      event.clientX <= rect.right &&
+      event.clientY >= rect.top &&
+      event.clientY <= rect.bottom &&
+      !elementAtPoint?.closest("[data-no-pan]") &&
+      draggedItem &&
+      !draggedItem.parentId
+    ) {
+      const xPct = ((event.clientX - rect.left) / rect.width) * 100;
+      const yPct = ((event.clientY - rect.top) / rect.height) * 100;
+      const rotated = rotationQuarterTurns % 2 === 1;
+      const widthCells = rotated ? draggedItem.heightCells : draggedItem.widthCells;
+      const heightCells = rotated ? draggedItem.widthCells : draggedItem.heightCells;
+      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells);
+    }
+
+    pointerDragRef.current = null;
+    setDraggedSlot(null);
+    setDropPreview(null);
+    setRotationQuarterTurns(0);
+    lastDragPositionRef.current = null;
   };
 
   const handleCanvasDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
@@ -616,16 +766,27 @@ export default function FloorCanvas({
               scale={canvasScale}
               storedCount={storedByShelf.get(slot.id)?.length ?? 0}
               isExpanded={slot.id === expandedShelfId}
-              onSelect={onSelect}
+              onSelect={(slot) => {
+                if (suppressItemClickRef.current === slot.id) return;
+                onSelect(slot);
+              }}
               onPalletDrop={onPalletDrop}
               onItemDragStart={(dragged) => {
                 setDraggedSlot(dragged);
                 setDropPreview(null);
+                setRotationQuarterTurns(0);
+                lastDragPositionRef.current = null;
               }}
               onItemDragEnd={() => {
+                pointerDragRef.current = null;
                 setDraggedSlot(null);
                 setDropPreview(null);
+                setRotationQuarterTurns(0);
+                lastDragPositionRef.current = null;
               }}
+              onItemPointerDown={handleItemPointerDown}
+              onItemPointerMove={handleItemPointerMove}
+              onItemPointerUp={handleItemPointerUp}
             />
           ))}
 
@@ -637,12 +798,16 @@ export default function FloorCanvas({
               selectedId={selectedSlot?.id ?? null}
               query={query}
               isAdminMode={isAdminMode}
+              isPlacingItem={isPlacingItem}
+              selectedShelfPlacement={selectedShelfPlacement}
               scale={canvasScale}
               canvasWidth={gridSize.columns * cellWidth}
               canvasHeight={gridSize.rows * cellHeight}
               onClose={onCloseShelf}
               onSelect={onSelect}
               onDropPallet={(sourceId, level, column, row) => onShelfDrop(sourceId, expandedShelf.id, level, column, row)}
+              onSelectShelfSlot={onSelectShelfSlot}
+              onDragEnter={() => setDropPreview(null)}
             />
           )}
         </div>

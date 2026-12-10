@@ -13,6 +13,7 @@ import {
   type GridFootprint,
   type PalletStatus,
   type PhysicalPallet,
+  type ShelfPlacement,
 } from "./types";
 import InspectorPanel from "./InspectorPanel";
 
@@ -25,6 +26,8 @@ interface Props {
   isPlacingItem: boolean;
   pendingFootprint: GridFootprint | null;
   placementAvailable: boolean;
+  pendingShelfPlacement: ShelfPlacement | null;
+  shelfPlacementAvailable: boolean;
   onStartPlacement: () => void;
   onCancelPlacement: () => void;
   onCreate: (
@@ -33,6 +36,7 @@ interface Props {
     footprint: GridFootprint,
     levels?: number,
     status?: PalletStatus,
+    shelfPlacement?: ShelfPlacement,
   ) => Promise<boolean>;
   /** The same handlers the Staging Inspector uses. Renaming the ID happens inside the inspector. */
   onSave: InspectorProps["onSave"];
@@ -42,6 +46,7 @@ interface Props {
 
 export default function AdminPanel({
   fullscreenTargetRef, selectedSlot, selectedStoredCount, isPlacingItem, pendingFootprint, placementAvailable,
+  pendingShelfPlacement, shelfPlacementAvailable,
   onStartPlacement, onCancelPlacement, onCreate, onSave, onRename, onDelete,
 }: Props) {
   const [newSlotId, setNewSlotId] = useState("");
@@ -52,6 +57,7 @@ export default function AdminPanel({
   const [isCreating, setIsCreating] = useState(false);
 
   const itemHasLevels = hasLevels(itemType);
+  const isShelfPallet = itemType === "pallet" && Boolean(pendingShelfPlacement);
 
   // Pilot tester provisioning state
   const [isSupervisor, setIsSupervisor] = useState(false);
@@ -73,8 +79,9 @@ export default function AdminPanel({
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (
-      !pendingFootprint ||
-      !placementAvailable ||
+      (isShelfPallet
+        ? !shelfPlacementAvailable
+        : !pendingFootprint || !placementAvailable) ||
       !newSlotId.trim() ||
       newSlotId.trim().length > MAX_ITEM_ID_LENGTH
     ) return;
@@ -82,15 +89,22 @@ export default function AdminPanel({
   };
 
   const confirmCreate = async () => {
-    if (!pendingFootprint || !placementAvailable || isCreating) return;
+    if (
+      isCreating ||
+      (isShelfPallet
+        ? !pendingShelfPlacement || !shelfPlacementAvailable
+        : !pendingFootprint || !placementAvailable)
+    ) return;
+    const footprint = pendingFootprint ?? { column: 0, row: 0, widthCells: 1, heightCells: 1 };
     setIsCreating(true);
     try {
       if (await onCreate(
         newSlotId,
         itemType,
-        pendingFootprint,
+        footprint,
         itemHasLevels ? levels : undefined,
         itemType === "pallet" ? palletStatus : undefined,
+        isShelfPallet ? pendingShelfPlacement ?? undefined : undefined,
       )) {
         setIsConfirmOpen(false);
         setNewSlotId("");
@@ -103,7 +117,8 @@ export default function AdminPanel({
     }
   };
 
-  const confirmationDialog = isConfirmOpen && fullscreenTargetRef.current && pendingFootprint
+  const confirmationDialog = isConfirmOpen && fullscreenTargetRef.current &&
+    (isShelfPallet ? pendingShelfPlacement : pendingFootprint)
     ? createPortal(
       <div
         className="fixed inset-0 z-[200] flex items-center justify-center bg-black/70 p-4"
@@ -121,8 +136,12 @@ export default function AdminPanel({
             <h2 id="create-item-confirm-title" className="text-lg font-semibold">Create this floor item?</h2>
             <p className="mt-2 text-sm text-gray-300">
               Create <span className="font-semibold text-amber-200">{newSlotId.trim()}</span> as{" "}
-              {FLOOR_ITEM_LABELS[itemType]} ({pendingFootprint.widthCells} x {pendingFootprint.heightCells} cells
-              {itemHasLevels ? `, ${levels} ${levels === 1 ? "level" : "levels"}` : ""}) in this bay?
+              {FLOOR_ITEM_LABELS[itemType]}{" "}
+              {isShelfPallet && pendingShelfPlacement
+                ? `in ${pendingShelfPlacement.shelfId}, level ${pendingShelfPlacement.level}, slot ${pendingShelfPlacement.column + 1}/${pendingShelfPlacement.row + 1}`
+                : pendingFootprint
+                  ? `(${pendingFootprint.widthCells} x ${pendingFootprint.heightCells} cells${itemHasLevels ? `, ${levels} ${levels === 1 ? "level" : "levels"}` : ""}) in this bay`
+                  : ""}
             </p>
           </div>
           <div className="flex justify-end gap-3">
@@ -188,7 +207,9 @@ export default function AdminPanel({
 
       <section aria-labelledby="add-item-title" className="space-y-4">
         <div>
-          <p className="mt-1 text-xs text-gray-400">Enter an ID and type of floor item to add. Then select the space to take up on the floor.</p>
+          <p className="mt-1 text-xs text-gray-400">
+            Enter an ID and item type, then select a floor footprint or an open shelf slot.
+          </p>
         </div>
 
         <form onSubmit={handleCreate} className="space-y-4">
@@ -278,11 +299,27 @@ export default function AdminPanel({
               disabled={!newSlotId.trim()}
               className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2.5 text-sm font-semibold text-gray-100 transition-colors hover:border-amber-400/70 hover:bg-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Set footprint on floor
+              Select a floor or shelf slot
             </button>
           )}
 
-          {pendingFootprint && !isPlacingItem && (
+          {isShelfPallet && pendingShelfPlacement && !isPlacingItem && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`rounded-md border px-3 py-2.5 ${shelfPlacementAvailable ? "border-emerald-700/70 bg-emerald-950/40" : "border-rose-700/70 bg-rose-950/40"}`}
+            >
+              <p className={`text-sm font-semibold ${shelfPlacementAvailable ? "text-emerald-200" : "text-rose-200"}`}>
+                {shelfPlacementAvailable ? "Shelf slot ready" : "Shelf slot unavailable"}
+              </p>
+              <p className="mt-0.5 text-xs text-gray-300">
+                {pendingShelfPlacement.shelfId} · Level {pendingShelfPlacement.level} ·
+                Column {pendingShelfPlacement.column + 1}, Row {pendingShelfPlacement.row + 1}
+              </p>
+            </div>
+          )}
+
+          {!isShelfPallet && pendingFootprint && !isPlacingItem && (
             <div
               role="status"
               aria-live="polite"
@@ -299,10 +336,10 @@ export default function AdminPanel({
             </div>
           )}
 
-          {pendingFootprint && !isPlacingItem && (
+          {(isShelfPallet ? pendingShelfPlacement : pendingFootprint) && !isPlacingItem && (
             <button
               type="submit"
-              disabled={!newSlotId.trim() || !placementAvailable}
+              disabled={!newSlotId.trim() || (isShelfPallet ? !shelfPlacementAvailable : !placementAvailable)}
               className="w-full rounded-md bg-amber-400 px-3 py-2.5 text-sm font-semibold text-gray-950 transition-colors hover:bg-amber-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Create {FLOOR_ITEM_LABELS[itemType].toLowerCase()}
@@ -366,7 +403,8 @@ export default function AdminPanel({
 
       <div className="bg-gray-900/60 p-3 rounded border border-gray-700 text-[11px] text-gray-400 leading-relaxed space-y-1">
         <p className="font-bold text-amber-300">Blueprint placement</p>
-        <p>Choose an item type, then drag across empty cells to set its size and position.</p>
+        <p>Choose an item type, then drag across empty floor cells or select an open shelf slot.</p>
+        <p>While dragging a floor item, use the arrow keys to rotate it.</p>
       </div>
     </div>
   );

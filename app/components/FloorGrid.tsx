@@ -55,6 +55,8 @@ export default function FloorGrid() {
             onCloseShelf={layout.closeShelf}
             onShelfDrop={layout.moveToShelf}
             onShelfPalletDrop={layout.takeOffShelf}
+            selectedShelfPlacement={layout.pendingShelfPlacement}
+            onSelectShelfSlot={layout.selectShelfSlot}
           />
 
           <aside
@@ -74,6 +76,8 @@ export default function FloorGrid() {
                 isPlacingItem={layout.isPlacingItem}
                 pendingFootprint={layout.pendingFootprint}
                 placementAvailable={layout.placementAvailable}
+                pendingShelfPlacement={layout.pendingShelfPlacement}
+                shelfPlacementAvailable={layout.shelfPlacementAvailable}
                 onStartPlacement={layout.startItemPlacement}
                 onCancelPlacement={layout.cancelPalletPlacement}
                 onSave={layout.saveDetails}

@@ -263,6 +263,38 @@ export async function POST(request: Request) {
         }
         levels = requestedLevels;
       }
+      let parentId: string | null = null;
+      let shelfLevel: number | null = null;
+      let cellColumn: number | null = null;
+      let cellRow: number | null = null;
+      if (body.parentId !== undefined) {
+        if (itemType !== "pallet" || widthCells !== 1 || heightCells !== 1) {
+          return NextResponse.json({ error: "A shelf pallet must occupy one shelf slot" }, { status: 400 });
+        }
+        if (typeof body.parentId !== "string") {
+          return NextResponse.json({ error: "Invalid shelf reference" }, { status: 400 });
+        }
+        const shelfId = body.parentId.trim().toUpperCase();
+        const shelf = db.prepare('SELECT * FROM pallet_slots WHERE id = ?').get(shelfId) as any;
+        if (!shelf || !hasLevels(shelf.item_type) || shelf.parent_id) {
+          return NextResponse.json({ error: "Shelf not found" }, { status: 404 });
+        }
+        if (shelf.bay_id !== assignedBay) {
+          return NextResponse.json({ error: "Pallet and shelf must be in the same bay" }, { status: 400 });
+        }
+        if (
+          !Number.isInteger(body.level) || !Number.isInteger(body.cellColumn) || !Number.isInteger(body.cellRow) ||
+          body.level < 1 || body.level > (shelf.levels ?? DEFAULT_LEVEL) ||
+          body.cellColumn < 0 || body.cellColumn >= (shelf.width_cells ?? 1) ||
+          body.cellRow < 0 || body.cellRow >= (shelf.height_cells ?? 1)
+        ) {
+          return NextResponse.json({ error: "That position is outside the shelf" }, { status: 400 });
+        }
+        parentId = shelfId;
+        shelfLevel = body.level;
+        cellColumn = body.cellColumn;
+        cellRow = body.cellRow;
+      }
       const status = itemType === "pallet" && isPalletStatus(body.status)
         ? body.status
         : "empty";
@@ -272,24 +304,50 @@ export async function POST(request: Request) {
 
       try {
         db.transaction(() => {
+          if (parentId) {
+            const taken = db.prepare(
+              'SELECT 1 FROM pallet_slots WHERE parent_id = ? AND level = ? AND cell_column = ? AND cell_row = ?'
+            ).get(parentId, shelfLevel, cellColumn, cellRow);
+            if (taken) throw new Error("That shelf slot already holds a pallet");
+          }
           db.prepare(`
             INSERT INTO pallet_slots (
               id, bay_id, item_type, is_occupied, project_id, notes,
-              status, x_pos, y_pos, version, width_cells, height_cells, updated_at, levels
-            ) VALUES (?, ?, ?, 0, '', '', ?, ?, ?, 1, ?, ?, ?, ?)
-          `).run(targetId, assignedBay, itemType, status, x, y, widthCells, heightCells, systemTime, levels);
+              status, x_pos, y_pos, version, width_cells, height_cells, updated_at, levels,
+              parent_id, level, cell_column, cell_row
+            ) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            targetId, assignedBay, itemType, parentId ? 1 : 0, status, x, y,
+            widthCells, heightCells, systemTime, levels, parentId, shelfLevel, cellColumn, cellRow
+          );
 
           db.prepare(
             "INSERT INTO audit_log (pallet_id, action_type, old_value, new_value, username, timestamp) VALUES (?, 'CREATED', NULL, ?, ?, ?)"
           ).run(
             targetId,
-            JSON.stringify({ id: targetId, bayId: assignedBay, itemType, x, y, widthCells, heightCells, levels }),
+            JSON.stringify({
+              id: targetId,
+              bayId: assignedBay,
+              itemType,
+              x,
+              y,
+              widthCells,
+              heightCells,
+              levels,
+              shelf: parentId,
+              level: shelfLevel,
+              cellColumn,
+              cellRow,
+            }),
             actor,
             systemTime
           );
         })();
         return NextResponse.json({ success: true });
       } catch (e) {
+        if (e instanceof Error && e.message === "That shelf slot already holds a pallet") {
+          return NextResponse.json({ error: e.message }, { status: 409 });
+        }
         console.error("Failed to create floor item", e);
         return NextResponse.json({ error: "Unable to persist floor item" }, { status: 500 });
       }
@@ -350,6 +408,35 @@ export async function POST(request: Request) {
     const updatedProjectId = typeof body.projectId === "string" ? body.projectId : oldRow.project_id;
     const updatedNotes = typeof body.notes === "string" ? body.notes : oldRow.notes;
     const updatedStatus = isPalletStatus(body.status) ? body.status : (oldRow.status || "empty");
+    const updatedWidthCells = body.widthCells ?? oldRow.width_cells;
+    const updatedHeightCells = body.heightCells ?? oldRow.height_cells;
+    const bayGridSize = getBayGridSize(updatedBayId);
+    if (
+      !Number.isInteger(updatedWidthCells) ||
+      !Number.isInteger(updatedHeightCells) ||
+      updatedWidthCells < 1 ||
+      updatedHeightCells < 1 ||
+      updatedWidthCells > bayGridSize.columns ||
+      updatedHeightCells > bayGridSize.rows
+    ) {
+      return NextResponse.json({ error: "Invalid item footprint" }, { status: 400 });
+    }
+    const positionX = isPercent(body.xPos) ? body.xPos : oldRow.x_pos;
+    const positionY = isPercent(body.yPos) ? body.yPos : oldRow.y_pos;
+    const isShelfPlacement = body.parentId === undefined
+      ? Boolean(oldRow.parent_id)
+      : typeof body.parentId === "string";
+    if (
+      !isShelfPlacement &&
+      (
+        positionX / 100 * bayGridSize.columns < updatedWidthCells / 2 ||
+        positionX / 100 * bayGridSize.columns > bayGridSize.columns - updatedWidthCells / 2 ||
+        positionY / 100 * bayGridSize.rows < updatedHeightCells / 2 ||
+        positionY / 100 * bayGridSize.rows > bayGridSize.rows - updatedHeightCells / 2
+      )
+    ) {
+      return NextResponse.json({ error: "Item position is outside the bay" }, { status: 400 });
+    }
 
     let occupiedSinceTimestamp = oldRow.occupied_since;
     if (oldRow.is_occupied === 0 && updatedOccupied === 1) occupiedSinceTimestamp = systemTime;
@@ -411,8 +498,8 @@ export async function POST(request: Request) {
         yPos = body.yPos;
       }
 
-      db.prepare('UPDATE pallet_slots SET bay_id = ?, is_occupied = ?, project_id = ?, notes = ?, status = ?, occupied_since = ?, x_pos = ?, y_pos = ?, parent_id = ?, level = ?, cell_column = ?, cell_row = ?, version = version + 1, updated_at = ? WHERE id = ?')
-        .run(updatedBayId, updatedOccupied, updatedProjectId, updatedNotes, updatedStatus, occupiedSinceTimestamp, xPos, yPos, parentId, shelfLevel, cellColumn, cellRow, systemTime, targetId);
+      db.prepare('UPDATE pallet_slots SET bay_id = ?, is_occupied = ?, project_id = ?, notes = ?, status = ?, occupied_since = ?, x_pos = ?, y_pos = ?, width_cells = ?, height_cells = ?, parent_id = ?, level = ?, cell_column = ?, cell_row = ?, version = version + 1, updated_at = ? WHERE id = ?')
+        .run(updatedBayId, updatedOccupied, updatedProjectId, updatedNotes, updatedStatus, occupiedSinceTimestamp, xPos, yPos, updatedWidthCells, updatedHeightCells, parentId, shelfLevel, cellColumn, cellRow, systemTime, targetId);
       if (isMovingBay && !oldRow.parent_id) {
         db.prepare('UPDATE pallet_slots SET bay_id = ?, version = version + 1, updated_at = ? WHERE parent_id = ?')
           .run(updatedBayId, systemTime, targetId);
