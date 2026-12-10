@@ -26,6 +26,7 @@ export function useFloorLayout() {
   const [isPlacingItem, setIsPlacingItem] = useState(false);
   const [pendingFootprint, setPendingFootprint] = useState<GridFootprint | null>(null);
   const [pendingShelfPlacement, setPendingShelfPlacement] = useState<ShelfPlacement | null>(null);
+  const [redrawingItemId, setRedrawingItemId] = useState<string | null>(null);
   const [expandedShelfId, setExpandedShelfId] = useState<string | null>(null);
 
   const bayItems = slots.filter((slot) => slot.bayId === activeBay);
@@ -41,8 +42,20 @@ export function useFloorLayout() {
           .filter((bayId) => bayId !== activeBay)
       ))
     : [];
+  const countStored = (shelfId: string) =>
+    slots.reduce((total, slot) => (slot.parentId === shelfId ? total + 1 : total), 0);
+  const redrawingTarget = redrawingItemId
+    ? slots.find((slot) => slot.id === redrawingItemId)
+    : undefined;
+  const redrawCapacityAvailable = pendingFootprint && redrawingTarget
+    ? pendingFootprint.widthCells *
+        pendingFootprint.heightCells *
+        getLevelCount(redrawingTarget) >= countStored(redrawingTarget.id)
+    : true;
   const placementAvailable = pendingFootprint
-    ? Boolean(getPositionForFootprint(activeSlots, activeBay, pendingFootprint))
+    ? Boolean(
+      getPositionForFootprint(activeSlots, activeBay, pendingFootprint, redrawingItemId ?? undefined)
+      ) && redrawCapacityAvailable
     : false;
   const activeShelves = activeSlots.filter((slot) => hasLevels(slot.itemType));
   const shelfPlacementAvailable = pendingShelfPlacement
@@ -65,9 +78,6 @@ export function useFloorLayout() {
       }))
     : false;
 
-  const countStored = (shelfId: string) =>
-    slots.reduce((total, slot) => (slot.parentId === shelfId ? total + 1 : total), 0);
-
   const applySavedVersion = (id: string, version?: number) => {
     if (version === undefined) return;
     setSlots((prev) => prev.map((slot) => (slot.id === id ? { ...slot, version } : slot)));
@@ -79,6 +89,7 @@ export function useFloorLayout() {
     setSelectedSlot(null);
     setPendingFootprint(null);
     setPendingShelfPlacement(null);
+    setRedrawingItemId(null);
     setIsPlacingItem(false);
     setExpandedShelfId(null);
   };
@@ -94,12 +105,18 @@ export function useFloorLayout() {
     setIsAdminMode((prev) => !prev);
     setPendingFootprint(null);
     setPendingShelfPlacement(null);
+    setRedrawingItemId(null);
     setIsPlacingItem(false);
     setExpandedShelfId(null);
   };
 
   /** Selecting a shelf/rack also opens (or closes) its contents view. */
   const selectSlot = (slot: PhysicalPallet) => {
+    if (redrawingItemId && redrawingItemId !== slot.id) {
+      setRedrawingItemId(null);
+      setPendingFootprint(null);
+      setIsPlacingItem(false);
+    }
     setSelectedSlot(slot);
     if (hasLevels(slot.itemType)) {
       setPendingShelfPlacement(null);
@@ -107,11 +124,70 @@ export function useFloorLayout() {
     }
   };
 
-  const clearSelection = () => setSelectedSlot(null);
+  const clearSelection = () => {
+    setSelectedSlot(null);
+    setRedrawingItemId(null);
+    setPendingFootprint(null);
+    setIsPlacingItem(false);
+  };
 
   const closeShelf = () => {
     setExpandedShelfId(null);
     setPendingShelfPlacement(null);
+  };
+
+  const startRedraw = () => {
+    if (!selectedSlot || selectedSlot.itemType === "pallet" || selectedSlot.parentId) return;
+    setPendingFootprint(null);
+    setPendingShelfPlacement(null);
+    setRedrawingItemId(selectedSlot.id);
+    setExpandedShelfId(null);
+    setIsPlacingItem(true);
+  };
+
+  const cancelRedraw = () => {
+    setRedrawingItemId(null);
+    setPendingFootprint(null);
+    setIsPlacingItem(false);
+  };
+
+  const applyRedraw = async () => {
+    if (!redrawingItemId || !pendingFootprint || !placementAvailable) return false;
+    const target = slots.find((slot) => slot.id === redrawingItemId);
+    if (!target || target.itemType === "pallet") return false;
+    const position = getPositionForFootprint(
+      activeSlots,
+      activeBay,
+      pendingFootprint,
+      redrawingItemId,
+    );
+    if (!position) return false;
+
+    const updated = {
+      ...target,
+      widthCells: pendingFootprint.widthCells,
+      heightCells: pendingFootprint.heightCells,
+      ...position,
+      action: "redraw",
+    };
+    try {
+      const result = await postSlot(updated);
+      if (!result.ok) {
+        alert(`Unable to redraw item: ${result.error}`);
+        return false;
+      }
+      const saved = result.version === undefined ? updated : { ...updated, version: result.version };
+      const { action: _action, ...savedItem } = saved;
+      setSlots((prev) => prev.map((slot) => (slot.id === redrawingItemId ? savedItem : slot)));
+      setSelectedSlot((prev) => (prev?.id === redrawingItemId ? savedItem : prev));
+      setRedrawingItemId(null);
+      setPendingFootprint(null);
+      setIsPlacingItem(false);
+      return true;
+    } catch (error) {
+      alert(`Unable to redraw item: ${error instanceof Error ? error.message : "Network error"}`);
+      return false;
+    }
   };
 
   const selectShelfSlot = (level: number, column: number, row: number) => {
@@ -546,6 +622,7 @@ export function useFloorLayout() {
     isPlacingItem,
     pendingFootprint,
     placementAvailable,
+    isRedrawing: Boolean(redrawingItemId),
     pendingShelfPlacement,
     shelfPlacementAvailable,
     setCanvasSize,
@@ -554,14 +631,19 @@ export function useFloorLayout() {
     startItemPlacement: () => {
       setPendingFootprint(null);
       setPendingShelfPlacement(null);
+      setRedrawingItemId(null);
       setIsPlacingItem(true);
     },
     cancelPalletPlacement: () => {
       setPendingFootprint(null);
       setPendingShelfPlacement(null);
+      setRedrawingItemId(null);
       setIsPlacingItem(false);
     },
     finishItemPlacement: () => setIsPlacingItem(false),
+    startRedraw,
+    cancelRedraw,
+    applyRedraw,
     selectShelfSlot,
     selectSlot,
     clearSelection,

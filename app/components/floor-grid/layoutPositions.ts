@@ -45,7 +45,8 @@ export function getGridMetrics({ width, height }: CanvasSize, bayId: BayId) {
 export function getPositionForFootprint(
   slots: PhysicalPallet[],
   bayId: BayId,
-  footprint: GridFootprint
+  footprint: GridFootprint,
+  excludedSlotId?: string,
 ): { xPos: number; yPos: number } | null {
   const { columns, rows } = getBayGridSize(bayId);
   const { column, row, widthCells, heightCells } = footprint;
@@ -59,6 +60,7 @@ export function getPositionForFootprint(
   const centerColumn = column + widthCells / 2;
   const centerRow = row + heightCells / 2;
   const overlapsSlot = slots.some((slot) => {
+    if (slot.id === excludedSlotId) return false;
     const slotCenterColumn = (slot.xPos / 100) * columns;
     const slotCenterRow = (slot.yPos / 100) * rows;
     return Math.abs(centerColumn - slotCenterColumn) < (widthCells + slot.widthCells) / 2 - OVERLAP_EPSILON &&

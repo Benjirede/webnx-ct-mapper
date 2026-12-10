@@ -28,8 +28,12 @@ interface Props {
   placementAvailable: boolean;
   pendingShelfPlacement: ShelfPlacement | null;
   shelfPlacementAvailable: boolean;
+  isRedrawing: boolean;
   onStartPlacement: () => void;
   onCancelPlacement: () => void;
+  onStartRedraw: () => void;
+  onCancelRedraw: () => void;
+  onApplyRedraw: () => Promise<boolean>;
   onCreate: (
     id: string,
     itemType: FloorItemType,
@@ -47,7 +51,9 @@ interface Props {
 export default function AdminPanel({
   fullscreenTargetRef, selectedSlot, selectedStoredCount, isPlacingItem, pendingFootprint, placementAvailable,
   pendingShelfPlacement, shelfPlacementAvailable,
+  isRedrawing,
   onStartPlacement, onCancelPlacement, onCreate, onSave, onRename, onDelete,
+  onStartRedraw, onCancelRedraw, onApplyRedraw,
 }: Props) {
   const [newSlotId, setNewSlotId] = useState("");
   const [itemType, setItemType] = useState<FloorItemType>("pallet");
@@ -205,7 +211,7 @@ export default function AdminPanel({
         <h2 className="mt-1 text-lg font-semibold text-gray-100">Add Floor Item</h2>
       </header>
 
-      <section aria-labelledby="add-item-title" className="space-y-4">
+      {!isRedrawing && <section aria-labelledby="add-item-title" className="space-y-4">
         <div>
           <p className="mt-1 text-xs text-gray-400">
             Enter an ID and item type, then select a floor footprint or an open shelf slot.
@@ -346,7 +352,7 @@ export default function AdminPanel({
             </button>
           )}
         </form>
-      </section>
+      </section>}
 
       {confirmationDialog}
 
@@ -360,6 +366,11 @@ export default function AdminPanel({
             onSave={onSave}
             onRename={onRename}
             onDelete={onDelete}
+            isRedrawing={isRedrawing}
+            redrawAvailable={placementAvailable}
+            onStartRedraw={onStartRedraw}
+            onCancelRedraw={onCancelRedraw}
+            onApplyRedraw={onApplyRedraw}
           />
         </section>
       )}

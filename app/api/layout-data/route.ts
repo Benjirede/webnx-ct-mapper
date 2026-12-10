@@ -421,6 +421,48 @@ export async function POST(request: Request) {
     ) {
       return NextResponse.json({ error: "Invalid item footprint" }, { status: 400 });
     }
+    if (body.action === "redraw") {
+      if (oldRow.item_type === "pallet" || oldRow.parent_id) {
+        return NextResponse.json({ error: "Only floor objects can be redrawn" }, { status: 400 });
+      }
+      if (!isPercent(body.xPos) || !isPercent(body.yPos)) {
+        return NextResponse.json({ error: "A floor position is required to redraw an item" }, { status: 400 });
+      }
+      const overlappingItem = db.prepare(
+        'SELECT id, x_pos, y_pos, width_cells, height_cells FROM pallet_slots WHERE bay_id = ? AND parent_id IS NULL AND id != ?'
+      ).all(updatedBayId, targetId) as Array<{
+        id: string;
+        x_pos: number;
+        y_pos: number;
+        width_cells: number;
+        height_cells: number;
+      }>;
+      const centerColumn = body.xPos / 100 * bayGridSize.columns;
+      const centerRow = body.yPos / 100 * bayGridSize.rows;
+      const overlaps = overlappingItem.some((item) => {
+        const itemCenterColumn = item.x_pos / 100 * bayGridSize.columns;
+        const itemCenterRow = item.y_pos / 100 * bayGridSize.rows;
+        return Math.abs(centerColumn - itemCenterColumn) <
+          (updatedWidthCells + (item.width_cells ?? 1)) / 2 &&
+          Math.abs(centerRow - itemCenterRow) <
+          (updatedHeightCells + (item.height_cells ?? 1)) / 2;
+      });
+      if (overlaps) {
+        return NextResponse.json({ error: "The redraw footprint overlaps another item" }, { status: 409 });
+      }
+      if (hasLevels(oldRow.item_type)) {
+        const storedCount = db.prepare(
+          'SELECT COUNT(*) AS count FROM pallet_slots WHERE parent_id = ?'
+        ).get(targetId) as { count: number };
+        const capacity = updatedWidthCells * updatedHeightCells *
+          (oldRow.levels ?? DEFAULT_LEVEL);
+        if (storedCount.count > capacity) {
+          return NextResponse.json({
+            error: `The redraw footprint is too small for ${storedCount.count} stored pallets`,
+          }, { status: 400 });
+        }
+      }
+    }
     const positionX = isPercent(body.xPos) ? body.xPos : oldRow.x_pos;
     const positionY = isPercent(body.yPos) ? body.yPos : oldRow.y_pos;
     const isShelfPlacement = body.parentId === undefined
@@ -505,7 +547,9 @@ export async function POST(request: Request) {
           .run(updatedBayId, systemTime, targetId);
       }
 
-      let computedAction = isMovingBay ? "MOVED_BETWEEN_BAYS" : "UPDATED_DETAILS";
+      let computedAction = body.action === "redraw"
+        ? "REDRAWN"
+        : isMovingBay ? "MOVED_BETWEEN_BAYS" : "UPDATED_DETAILS";
       if (!oldRow.parent_id && parentId) computedAction = "STORED_ON_SHELF";
       else if (oldRow.parent_id && !parentId) computedAction = "REMOVED_FROM_SHELF";
       else if (oldRow.parent_id && parentId && (oldRow.parent_id !== parentId || oldRow.level !== shelfLevel || oldRow.cell_column !== cellColumn || oldRow.cell_row !== cellRow)) computedAction = "MOVED_ON_SHELF";

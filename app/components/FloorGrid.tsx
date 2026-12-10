@@ -78,8 +78,12 @@ export default function FloorGrid() {
                 placementAvailable={layout.placementAvailable}
                 pendingShelfPlacement={layout.pendingShelfPlacement}
                 shelfPlacementAvailable={layout.shelfPlacementAvailable}
+                isRedrawing={layout.isRedrawing}
                 onStartPlacement={layout.startItemPlacement}
                 onCancelPlacement={layout.cancelPalletPlacement}
+                onStartRedraw={layout.startRedraw}
+                onCancelRedraw={layout.cancelRedraw}
+                onApplyRedraw={layout.applyRedraw}
                 onSave={layout.saveDetails}
                 onRename={layout.renameZone}
                 onDelete={layout.deleteZone}

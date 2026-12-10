@@ -20,11 +20,27 @@ interface Props {
   onDelete: (itemId: string) => Promise<{ ok: boolean; error?: string }>;
   /** Renames the item's ID. When provided, an editable ID field is shown. */
   onRename?: (newName: string) => void | Promise<void>;
+  isRedrawing?: boolean;
+  redrawAvailable?: boolean;
+  onStartRedraw?: () => void;
+  onCancelRedraw?: () => void;
+  onApplyRedraw?: () => void | Promise<boolean>;
 }
 
 type Status = "idle" | "saving" | "success" | "error";
 
-export default function InspectorPanel({ slot, storedCount, onSave, onDelete, onRename }: Props) {
+export default function InspectorPanel({
+  slot,
+  storedCount,
+  onSave,
+  onDelete,
+  onRename,
+  isRedrawing = false,
+  redrawAvailable = false,
+  onStartRedraw,
+  onCancelRedraw,
+  onApplyRedraw,
+}: Props) {
   const [projectId, setProjectId] = useState(slot.projectId);
   const [notes, setNotes] = useState(slot.notes ?? "");
   const [palletStatus, setPalletStatus] = useState<PalletStatus>(slot.status ?? "empty");
@@ -181,6 +197,43 @@ export default function InspectorPanel({ slot, storedCount, onSave, onDelete, on
                   </p>
                 )}
               </>
+            )}
+          </div>
+        )}
+
+        {!isPallet && onStartRedraw && (
+          <div className="space-y-2">
+            {isRedrawing ? (
+              <>
+                <p className="text-xs text-gray-400">
+                  Drag a new footprint on the floor. The item stays in place until you apply it.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void onApplyRedraw?.()}
+                    disabled={!redrawAvailable}
+                    className="flex-1 rounded bg-emerald-500 px-3 py-2 text-sm font-semibold text-gray-950 hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Apply footprint
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCancelRedraw}
+                    className="rounded border border-gray-600 px-3 py-2 text-sm text-gray-200 hover:bg-gray-800"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onStartRedraw}
+                className="w-full rounded border border-gray-600 bg-gray-800 px-3 py-2 text-sm font-medium text-gray-100 hover:border-amber-400/70 hover:bg-gray-700"
+              >
+                Redraw footprint
+              </button>
             )}
           </div>
         )}
