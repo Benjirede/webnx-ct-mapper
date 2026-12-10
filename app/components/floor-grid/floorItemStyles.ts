@@ -14,6 +14,7 @@ export const PALLET_STATUS_STYLES: Record<PalletStatus, string> = {
   empty: `${styles.palletStatus} ${styles.palletStatusEmpty}`,
   "in-progress": `${styles.palletStatus} ${styles.palletStatusInProgress}`,
   "on-hold": `${styles.palletStatus} ${styles.palletStatusOnHold}`,
+  "low-priority": `${styles.palletStatus} ${styles.palletStatusLowPriority}`,
   "direct-sale": `${styles.palletStatus} ${styles.palletStatusDirectSale}`,
   "dc-techs": `${styles.palletStatus} ${styles.palletStatusDcTechs}`,
   "other-building": `${styles.palletStatus} ${styles.palletStatusTransfer}`,

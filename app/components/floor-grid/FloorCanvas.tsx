@@ -34,6 +34,7 @@ const PALLET_STATUS_DESCRIPTIONS: Record<PalletStatus, string> = {
   empty: "Vacant pallet slot.",
   "in-progress": "Work is underway.",
   "on-hold": "Temporarily paused or awaiting follow-up.",
+  "low-priority": "Can be worked on when no higher-priority builds are available.",
   "direct-sale": "Marked for direct sale.",
   "dc-techs": "Assigned to DC Tech.",
   inactive: "Chassis in storage and not currently in use.",

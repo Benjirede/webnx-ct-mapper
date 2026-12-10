@@ -98,6 +98,12 @@
   color: #fff;
 }
 
+.palletStatusLowPriority {
+  border-color: #db2777;
+  background: #db2777;
+  color: #fff;
+}
+
 .palletStatusDirectSale {
   border-color: #fde047;
   background: #facc15;
