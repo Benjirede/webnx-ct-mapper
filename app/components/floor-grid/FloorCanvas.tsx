@@ -26,6 +26,8 @@ import {
   PALLET_STATUS_STYLES,
 } from "./floorItemStyles";
 import { BsLayoutSidebarReverse } from "react-icons/bs";
+import { LuGrid2X2Check, LuGrid2X2X } from "react-icons/lu";
+import { RiFullscreenFill, RiFullscreenExitLine } from "react-icons/ri";
 
 const MIN_ZOOM = 50;
 const MAX_ZOOM = 200;
@@ -117,6 +119,7 @@ export default function FloorCanvas({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [fullscreenError, setFullscreenError] = useState("");
   const [zoomLevel, setZoomLevel] = useState(100);
+  const [isGridVisible, setIsGridVisible] = useState(false);
   const [draggedSlot, setDraggedSlot] = useState<PhysicalPallet | null>(null);
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
   const [rotationQuarterTurns, setRotationQuarterTurns] = useState(0);
@@ -604,6 +607,7 @@ export default function FloorCanvas({
               type="button"
               onClick={onToggleAdmin}
               className={`${styles.toolbarButton} ${isAdminMode ? styles.activeToolbarButton : ""}`}
+              aria-pressed={isAdminMode}
             >
               {isAdminMode ? "Exit edit" : "Edit layout"}
             </button>
@@ -653,18 +657,32 @@ export default function FloorCanvas({
                 Reset
               </button>
             </div>
+          </div>
+          <div className={styles.toolbarGroup}>
             <button
               type="button"
-              className={styles.toolbarButton}
+              className={`${styles.panelToggle} ${isFullscreen ? styles.activeGridToggle : ""}`}
               onClick={() => void toggleFullscreen()}
               aria-label={isFullscreen ? "Exit fullscreen floor plan" : "View fullscreen floor plan"}
               aria-pressed={isFullscreen}
               title={isFullscreen ? "Exit fullscreen floor plan" : "View fullscreen floor plan"}
             >
-              {isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+              {isFullscreen ? (
+                <RiFullscreenExitLine aria-hidden="true" />
+              ) : (
+                <RiFullscreenFill aria-hidden="true" />
+              )}
             </button>
-          </div>
-          <div className={styles.toolbarGroup}>
+            <button
+              type="button"
+              onClick={() => setIsGridVisible((visible) => !visible)}
+              className={`${styles.panelToggle} ${isGridVisible ? styles.activeGridToggle : ""}`}
+              aria-pressed={isGridVisible}
+              aria-label={`${isGridVisible ? "Hide" : "Show"} floor grid`}
+              title={`Grid ${isGridVisible ? "on" : "off"}`}
+            >
+              {isGridVisible ? <LuGrid2X2Check aria-hidden="true" /> : <LuGrid2X2X aria-hidden="true" />}
+            </button>
             <button
               type="button"
               className={`${styles.panelToggle} ${isFloorLegendOpen ? styles.activePanelToggle : ""}`}
@@ -723,7 +741,7 @@ export default function FloorCanvas({
           onDragOver={handleCanvasDragOver}
           onDragLeave={handleCanvasDragLeave}
           onDrop={handleDrop}
-          className={`${styles.mapCanvas} ${isAdminMode ? styles.blueprint : ""}`}
+          className={`${styles.mapCanvas} ${isGridVisible ? styles.blueprint : ""}`}
           style={{
             width: gridSize.columns * cellWidth,
             height: gridSize.rows * cellHeight,

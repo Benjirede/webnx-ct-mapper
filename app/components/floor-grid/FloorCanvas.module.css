@@ -243,6 +243,12 @@
   color: #6ee7b7;
 }
 
+.activeGridToggle {
+  border-color: rgb(52 211 153 / 0.65);
+  background: rgb(6 78 59 / 0.45);
+  color: #34d399;
+}
+
 .panelToggle svg {
   width: 1.125rem;
   height: 1.125rem;
