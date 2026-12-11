@@ -63,6 +63,7 @@ export default function InspectorPanel({
   const hasValidationErrors = isIdTooLong || isProjectNameTooLong || areNotesTooLong;
 
   const isPallet = slot.itemType === "pallet";
+  const canRename = Boolean(onRename && slot.itemType !== "wall");
   const typeLabel = FLOOR_ITEM_LABELS[slot.itemType];
   const levelCount = getLevelCount(slot);
   const deleteBlockedReason = getDeleteBlockedReason(slot, storedCount);
@@ -115,8 +116,8 @@ export default function InspectorPanel({
         the form so the delete button can't trigger a submit; the label still targets
         the input below through htmlFor.
       */}
-      <div className={`flex items-center gap-3 ${onRename ? "mb-1 justify-between" : "mb-4 justify-end"}`}>
-        {onRename && (
+      <div className={`flex items-center gap-3 ${canRename ? "mb-1 justify-between" : "mb-4 justify-end"}`}>
+        {canRename && (
           <label htmlFor="inspector-id" className="text-xs text-gray-400 font-mono">
             {isPallet ? "PALLET" : "ITEM"} ID
           </label>
@@ -131,7 +132,7 @@ export default function InspectorPanel({
           void handleSubmit();
         }}
       >
-        {onRename && (
+        {canRename && (
           <div>
             <input
               id="inspector-id"

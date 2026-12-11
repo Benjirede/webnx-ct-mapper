@@ -65,6 +65,7 @@ export async function GET() {
       yPos: slot.y_pos,
       widthCells: slot.width_cells ?? 1,
       heightCells: slot.height_cells ?? 1,
+      ...(slot.wall_orientation ? { wallOrientation: slot.wall_orientation } : {}),
       version: slot.version,
       occupiedSince: slot.occupied_since,
       updatedAt: slot.updated_at,
@@ -208,9 +209,53 @@ export async function POST(request: Request) {
       const itemType = body.itemType || "pallet";
       const widthCells = body.widthCells ?? 1;
       const heightCells = body.heightCells ?? 1;
+      const wallOrientation = body.wallOrientation;
+      if (
+        itemType === "wall" &&
+        wallOrientation !== "horizontal" &&
+        wallOrientation !== "vertical"
+      ) {
+        return NextResponse.json({ error: "A wall orientation is required" }, { status: 400 });
+      }
+      if (itemType === "wall" && widthCells > 1 && heightCells > 1) {
+        return NextResponse.json({ error: "Walls must be one grid cell thick" }, { status: 400 });
+      }
       if (!isBayId(assignedBay)) return NextResponse.json({ error: "Invalid bay" }, { status: 400 });
       if (!isFloorItemType(itemType)) return NextResponse.json({ error: "Invalid floor item type" }, { status: 400 });
       const bayGridSize = getBayGridSize(assignedBay);
+      if (itemType === "wall" && isPercent(x) && isPercent(y)) {
+        const existingWalls = db.prepare(
+          'SELECT x_pos, y_pos, width_cells, height_cells, wall_orientation FROM pallet_slots WHERE bay_id = ? AND item_type = ?'
+        ).all(assignedBay, "wall") as Array<{
+          x_pos: number;
+          y_pos: number;
+          width_cells: number;
+          height_cells: number;
+          wall_orientation: "horizontal" | "vertical" | null;
+        }>;
+        const wallColumn = x / 100 * bayGridSize.columns;
+        const wallRow = y / 100 * bayGridSize.rows;
+        const isHorizontal = wallOrientation === "horizontal";
+        const overlapsWall = existingWalls.some((wall) => {
+          const wallX = wall.x_pos / 100 * bayGridSize.columns;
+          const wallY = wall.y_pos / 100 * bayGridSize.rows;
+          const wallHorizontal = wall.wall_orientation
+            ? wall.wall_orientation === "horizontal"
+            : wall.width_cells > wall.height_cells;
+          if (isHorizontal !== wallHorizontal) return false;
+          if (isHorizontal) {
+            return Math.abs(wallRow - wallY) < 1e-9 &&
+              Math.max(wallColumn - widthCells / 2, wallX - wall.width_cells / 2) <
+                Math.min(wallColumn + widthCells / 2, wallX + wall.width_cells / 2) - 1e-9;
+          }
+          return Math.abs(wallColumn - wallX) < 1e-9 &&
+            Math.max(wallRow - heightCells / 2, wallY - wall.height_cells / 2) <
+              Math.min(wallRow + heightCells / 2, wallY + wall.height_cells / 2) - 1e-9;
+        });
+        if (overlapsWall) {
+          return NextResponse.json({ error: "Walls cannot overlap another wall" }, { status: 409 });
+        }
+      }
       if (
         !Number.isInteger(widthCells) || !Number.isInteger(heightCells) ||
         widthCells < 1 || widthCells > bayGridSize.columns ||
@@ -231,13 +276,13 @@ export async function POST(request: Request) {
           }
 
           db.prepare('DELETE FROM pallet_slots WHERE id = ?').run(oldZoneId);
-          db.prepare('INSERT INTO pallet_slots (id, bay_id, item_type, is_occupied, project_id, notes, status, x_pos, y_pos, version, width_cells, height_cells, occupied_since, updated_at, levels, parent_id, level, cell_column, cell_row) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          db.prepare('INSERT INTO pallet_slots (id, bay_id, item_type, is_occupied, project_id, notes, status, x_pos, y_pos, version, width_cells, height_cells, occupied_since, updated_at, levels, parent_id, level, cell_column, cell_row, wall_orientation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
             .run(
               targetId, originalRecord.bay_id, originalRecord.item_type || "pallet", originalRecord.is_occupied,
               originalRecord.project_id || "", originalRecord.notes || "", originalRecord.status || "empty", x, y, (originalRecord.version || 1) + 1,
               originalRecord.width_cells || 1, originalRecord.height_cells || 1, originalRecord.occupied_since, systemTime,
               originalRecord.levels ?? null, originalRecord.parent_id ?? null, originalRecord.level ?? null,
-              originalRecord.cell_column ?? null, originalRecord.cell_row ?? null
+              originalRecord.cell_column ?? null, originalRecord.cell_row ?? null, originalRecord.wall_orientation ?? null
             );
 
           // A renamed shelf keeps its stored pallets.
@@ -314,11 +359,12 @@ export async function POST(request: Request) {
             INSERT INTO pallet_slots (
               id, bay_id, item_type, is_occupied, project_id, notes,
               status, x_pos, y_pos, version, width_cells, height_cells, updated_at, levels,
-              parent_id, level, cell_column, cell_row
-            ) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?)
+              parent_id, level, cell_column, cell_row, wall_orientation
+            ) VALUES (?, ?, ?, ?, '', '', ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             targetId, assignedBay, itemType, parentId ? 1 : 0, status, x, y,
-            widthCells, heightCells, systemTime, levels, parentId, shelfLevel, cellColumn, cellRow
+            widthCells, heightCells, systemTime, levels, parentId, shelfLevel, cellColumn, cellRow,
+            itemType === "wall" ? wallOrientation : null
           );
 
           db.prepare(
@@ -410,6 +456,16 @@ export async function POST(request: Request) {
     const updatedStatus = isPalletStatus(body.status) ? body.status : (oldRow.status || "empty");
     const updatedWidthCells = body.widthCells ?? oldRow.width_cells;
     const updatedHeightCells = body.heightCells ?? oldRow.height_cells;
+    const updatedWallOrientation = body.wallOrientation ??
+      oldRow.wall_orientation ??
+      (oldRow.item_type === "wall" && oldRow.width_cells > oldRow.height_cells ? "horizontal" : "vertical");
+    if (
+      oldRow.item_type === "wall" &&
+      updatedWallOrientation !== "horizontal" &&
+      updatedWallOrientation !== "vertical"
+    ) {
+      return NextResponse.json({ error: "A wall orientation is required" }, { status: 400 });
+    }
     const bayGridSize = getBayGridSize(updatedBayId);
     if (
       !Number.isInteger(updatedWidthCells) ||
@@ -421,7 +477,47 @@ export async function POST(request: Request) {
     ) {
       return NextResponse.json({ error: "Invalid item footprint" }, { status: 400 });
     }
-    if (body.action === "redraw") {
+    if (
+      oldRow.item_type === "wall" &&
+      updatedWidthCells > 1 &&
+      updatedHeightCells > 1
+    ) {
+      return NextResponse.json({ error: "Walls must be one grid cell thick" }, { status: 400 });
+    }
+    if (oldRow.item_type === "wall" && isPercent(body.xPos) && isPercent(body.yPos)) {
+      const wallOverlap = db.prepare(
+        'SELECT x_pos, y_pos, width_cells, height_cells, wall_orientation FROM pallet_slots WHERE bay_id = ? AND item_type = ? AND id != ?'
+      ).all(updatedBayId, "wall", targetId) as Array<{
+        x_pos: number;
+        y_pos: number;
+        width_cells: number;
+        height_cells: number;
+        wall_orientation: "horizontal" | "vertical" | null;
+      }>;
+      const isHorizontal = updatedWallOrientation === "horizontal";
+      const wallColumn = body.xPos / 100 * bayGridSize.columns;
+      const wallRow = body.yPos / 100 * bayGridSize.rows;
+      const overlapsWall = wallOverlap.some((wall) => {
+        const wallX = wall.x_pos / 100 * bayGridSize.columns;
+        const wallY = wall.y_pos / 100 * bayGridSize.rows;
+        const wallHorizontal = wall.wall_orientation
+          ? wall.wall_orientation === "horizontal"
+          : wall.width_cells > wall.height_cells;
+        if (isHorizontal !== wallHorizontal) return false;
+        if (isHorizontal) {
+          return Math.abs(wallRow - wallY) < 1e-9 &&
+            Math.max(wallColumn - updatedWidthCells / 2, wallX - wall.width_cells / 2) <
+              Math.min(wallColumn + updatedWidthCells / 2, wallX + wall.width_cells / 2) - 1e-9;
+        }
+        return Math.abs(wallColumn - wallX) < 1e-9 &&
+          Math.max(wallRow - updatedHeightCells / 2, wallY - wall.height_cells / 2) <
+            Math.min(wallRow + updatedHeightCells / 2, wallY + wall.height_cells / 2) - 1e-9;
+      });
+      if (overlapsWall) {
+        return NextResponse.json({ error: "Walls cannot overlap another wall" }, { status: 409 });
+      }
+    }
+    if (body.action === "redraw" && oldRow.item_type !== "wall") {
       if (oldRow.item_type === "pallet" || oldRow.parent_id) {
         return NextResponse.json({ error: "Only floor objects can be redrawn" }, { status: 400 });
       }
@@ -429,9 +525,10 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "A floor position is required to redraw an item" }, { status: 400 });
       }
       const overlappingItem = db.prepare(
-        'SELECT id, x_pos, y_pos, width_cells, height_cells FROM pallet_slots WHERE bay_id = ? AND parent_id IS NULL AND id != ?'
+        'SELECT id, item_type, x_pos, y_pos, width_cells, height_cells FROM pallet_slots WHERE bay_id = ? AND parent_id IS NULL AND id != ?'
       ).all(updatedBayId, targetId) as Array<{
         id: string;
+        item_type: string;
         x_pos: number;
         y_pos: number;
         width_cells: number;
@@ -440,6 +537,7 @@ export async function POST(request: Request) {
       const centerColumn = body.xPos / 100 * bayGridSize.columns;
       const centerRow = body.yPos / 100 * bayGridSize.rows;
       const overlaps = overlappingItem.some((item) => {
+        if (item.item_type === "wall") return false;
         const itemCenterColumn = item.x_pos / 100 * bayGridSize.columns;
         const itemCenterRow = item.y_pos / 100 * bayGridSize.rows;
         return Math.abs(centerColumn - itemCenterColumn) <
@@ -470,6 +568,7 @@ export async function POST(request: Request) {
       : typeof body.parentId === "string";
     if (
       !isShelfPlacement &&
+      oldRow.item_type !== "wall" &&
       (
         positionX / 100 * bayGridSize.columns < updatedWidthCells / 2 ||
         positionX / 100 * bayGridSize.columns > bayGridSize.columns - updatedWidthCells / 2 ||
@@ -478,6 +577,21 @@ export async function POST(request: Request) {
       )
     ) {
       return NextResponse.json({ error: "Item position is outside the bay" }, { status: 400 });
+    }
+    if (!isShelfPlacement && oldRow.item_type === "wall" && isPercent(body.xPos) && isPercent(body.yPos)) {
+      const wallColumn = body.xPos / 100 * bayGridSize.columns;
+      const wallRow = body.yPos / 100 * bayGridSize.rows;
+      const isHorizontal = updatedWallOrientation === "horizontal";
+      const isOutsideWallBoundary = isHorizontal
+        ? wallRow < 0 || wallRow > bayGridSize.rows ||
+          wallColumn < updatedWidthCells / 2 ||
+          wallColumn > bayGridSize.columns - updatedWidthCells / 2
+        : wallColumn < 0 || wallColumn > bayGridSize.columns ||
+          wallRow < updatedHeightCells / 2 ||
+          wallRow > bayGridSize.rows - updatedHeightCells / 2;
+      if (isOutsideWallBoundary) {
+        return NextResponse.json({ error: "Wall position is outside the bay" }, { status: 400 });
+      }
     }
 
     let occupiedSinceTimestamp = oldRow.occupied_since;
@@ -540,8 +654,8 @@ export async function POST(request: Request) {
         yPos = body.yPos;
       }
 
-      db.prepare('UPDATE pallet_slots SET bay_id = ?, is_occupied = ?, project_id = ?, notes = ?, status = ?, occupied_since = ?, x_pos = ?, y_pos = ?, width_cells = ?, height_cells = ?, parent_id = ?, level = ?, cell_column = ?, cell_row = ?, version = version + 1, updated_at = ? WHERE id = ?')
-        .run(updatedBayId, updatedOccupied, updatedProjectId, updatedNotes, updatedStatus, occupiedSinceTimestamp, xPos, yPos, updatedWidthCells, updatedHeightCells, parentId, shelfLevel, cellColumn, cellRow, systemTime, targetId);
+      db.prepare('UPDATE pallet_slots SET bay_id = ?, is_occupied = ?, project_id = ?, notes = ?, status = ?, occupied_since = ?, x_pos = ?, y_pos = ?, width_cells = ?, height_cells = ?, wall_orientation = ?, parent_id = ?, level = ?, cell_column = ?, cell_row = ?, version = version + 1, updated_at = ? WHERE id = ?')
+        .run(updatedBayId, updatedOccupied, updatedProjectId, updatedNotes, updatedStatus, occupiedSinceTimestamp, xPos, yPos, updatedWidthCells, updatedHeightCells, updatedWallOrientation, parentId, shelfLevel, cellColumn, cellRow, systemTime, targetId);
       if (isMovingBay && !oldRow.parent_id) {
         db.prepare('UPDATE pallet_slots SET bay_id = ?, version = version + 1, updated_at = ? WHERE parent_id = ?')
           .run(updatedBayId, systemTime, targetId);
@@ -593,12 +707,13 @@ export async function DELETE(request: Request) {
     const actor = session?.username || request.headers.get("x-user-name") || "system";
 
     if (!targetId) return NextResponse.json({ error: "Missing locator: 'id'" }, { status: 400 });
-    if (!session || (session.role !== "supervisor" && session.role !== "admin")) {
+    const activeRecord = db.prepare('SELECT * FROM pallet_slots WHERE id = ?').get(targetId) as any;
+    const isWall = activeRecord?.item_type === "wall";
+    if (!session || (!isWall && session.role !== "supervisor" && session.role !== "admin")) {
       return NextResponse.json({ error: "Access Denied: Supervisor or Admin role required" }, { status: 403 });
     }
 
     const executionResult = db.transaction(() => {
-      const activeRecord = db.prepare('SELECT * FROM pallet_slots WHERE id = ?').get(targetId) as any;
       if (!activeRecord) return { status: 404, error: "Zone not found" };
 
       const stored = db.prepare('SELECT COUNT(*) AS count FROM pallet_slots WHERE parent_id = ?').get(targetId) as { count: number };

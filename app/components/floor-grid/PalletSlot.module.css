@@ -4,6 +4,10 @@
   padding: 0.25rem;
 }
 
+.wallPositioner {
+  padding: 0;
+}
+
 .slotButton {
   position: relative;
   display: flex;
@@ -207,6 +211,13 @@
   border-radius: 0.2rem;
   background: #0b0f19;
   color: #f8fafc;
+}
+
+.wall {
+  border: 0;
+  border-radius: 0;
+  background: #6b7280;
+  padding: 0;
 }
 
 .other {

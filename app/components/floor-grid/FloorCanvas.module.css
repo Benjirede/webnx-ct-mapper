@@ -470,6 +470,18 @@
   border-color: #fb7185;
 }
 
+.wallDropPreview {
+  border: 0;
+  border-radius: 0;
+  background: #34d399;
+  box-shadow: 0 0 0 1px rgb(6 78 59 / 0.75);
+}
+
+.wallDropPreview.dropPreviewBlocked {
+  background: #fb7185;
+  box-shadow: 0 0 0 1px rgb(136 19 55 / 0.75);
+}
+
 .placementAvailable {
   border-color: #34d399;
   background: rgb(16 185 129 / 0.2);
@@ -478,6 +490,19 @@
 .placementBlocked {
   border-color: #fb7185;
   background: rgb(244 63 94 / 0.22);
+}
+
+.wallPlacementPreview {
+  border: 0;
+  border-radius: 0;
+  background: #34d399;
+  box-shadow: 0 0 0 1px rgb(6 78 59 / 0.75);
+  transform: translate(-50%, -50%);
+}
+
+.wallPlacementPreview.placementBlocked {
+  background: #fb7185;
+  box-shadow: 0 0 0 1px rgb(136 19 55 / 0.75);
 }
 
 @media (max-width: 640px) {

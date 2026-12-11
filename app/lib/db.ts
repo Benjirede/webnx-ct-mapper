@@ -41,6 +41,7 @@ db.exec(`
     level INTEGER,
     cell_column INTEGER,
     cell_row INTEGER,
+    wall_orientation TEXT,
     occupied_since TEXT,
     updated_at TEXT DEFAULT CURRENT_TIMESTAMP
   );
@@ -171,6 +172,7 @@ if (currentVersion < 8) {
     if (!cols.has('status')) {
       db.exec("ALTER TABLE pallet_slots ADD COLUMN status TEXT NOT NULL DEFAULT 'empty'");
     }
+
     if (!cols.has('levels')) {
       db.exec('ALTER TABLE pallet_slots ADD COLUMN levels INTEGER');
     }
@@ -187,6 +189,15 @@ if (currentVersion < 8) {
       db.exec('ALTER TABLE pallet_slots ADD COLUMN cell_row INTEGER');
     }
     db.pragma('user_version = 8');
+  })();
+}
+
+if (currentVersion < 9 || !palletSlotColumns.has('wall_orientation')) {
+  db.transaction(() => {
+    if (!palletSlotColumns.has('wall_orientation')) {
+      db.exec('ALTER TABLE pallet_slots ADD COLUMN wall_orientation TEXT');
+    }
+    db.pragma('user_version = 9');
   })();
 }
 

@@ -11,7 +11,10 @@ export interface GridFootprint {
   row: number;
   widthCells: number;
   heightCells: number;
+  wallOrientation?: WallOrientation;
 }
+
+export type WallOrientation = "horizontal" | "vertical";
 
 export interface ShelfPlacement {
   shelfId: string;
@@ -26,6 +29,7 @@ export const FLOOR_ITEM_TYPES = [
   "desk",
   "shelf",
   "rack",
+  "wall",
   "other"
 ] as const;
 
@@ -79,6 +83,7 @@ export const FLOOR_ITEM_LABELS: Record<FloorItemType, string> = {
   desk: "Desk",
   shelf: "Shelf",
   rack: "Rack",
+  wall: "Wall",
   other: "Other"
 };
 
@@ -111,6 +116,7 @@ export interface PhysicalPallet {
   yPos: number;
   version?: number;
   status?: PalletStatus;
+  wallOrientation?: WallOrientation;
   /** Shelf/rack only: number of levels (defaults to DEFAULT_LEVEL). */
   levels?: number;
   /** Stored pallets only: id of the shelf/rack holding this pallet. Stored pallets are not drawn on the floor. */

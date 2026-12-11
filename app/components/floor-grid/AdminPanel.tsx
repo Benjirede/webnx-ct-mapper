@@ -29,7 +29,7 @@ interface Props {
   pendingShelfPlacement: ShelfPlacement | null;
   shelfPlacementAvailable: boolean;
   isRedrawing: boolean;
-  onStartPlacement: () => void;
+  onStartPlacement: (itemType: FloorItemType) => void;
   onCancelPlacement: () => void;
   onStartRedraw: () => void;
   onCancelRedraw: () => void;
@@ -64,9 +64,11 @@ export default function AdminPanel({
 
   const itemHasLevels = hasLevels(itemType);
   const isShelfPallet = itemType === "pallet" && Boolean(pendingShelfPlacement);
+  const canStartPlacement = itemType === "wall" ||
+    (newSlotId.trim().length > 0 && newSlotId.trim().length <= MAX_ITEM_ID_LENGTH);
 
   // Pilot tester provisioning state
-  const [isSupervisor, setIsSupervisor] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [newTester, setNewTester] = useState("");
   const [testerStatus, setTesterStatus] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
   const [creatingUser, setCreatingUser] = useState(false);
@@ -76,7 +78,7 @@ export default function AdminPanel({
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.role === "admin") {
-          setIsSupervisor(true);
+          setIsAdmin(true);
         }
       })
       .catch(() => {});
@@ -88,8 +90,8 @@ export default function AdminPanel({
       (isShelfPallet
         ? !shelfPlacementAvailable
         : !pendingFootprint || !placementAvailable) ||
-      !newSlotId.trim() ||
-      newSlotId.trim().length > MAX_ITEM_ID_LENGTH
+      itemType !== "wall" &&
+      (!newSlotId.trim() || newSlotId.trim().length > MAX_ITEM_ID_LENGTH)
     ) return;
     setIsConfirmOpen(true);
   };
@@ -141,8 +143,11 @@ export default function AdminPanel({
           <div>
             <h2 id="create-item-confirm-title" className="text-lg font-semibold">Create this floor item?</h2>
             <p className="mt-2 text-sm text-gray-300">
-              Create <span className="font-semibold text-amber-200">{newSlotId.trim()}</span> as{" "}
-              {FLOOR_ITEM_LABELS[itemType]}{" "}
+              Create{" "}
+              {itemType === "wall"
+                ? <span className="font-semibold text-amber-200">Wall</span>
+                : <><span className="font-semibold text-amber-200">{newSlotId.trim()}</span> as {FLOOR_ITEM_LABELS[itemType]}</>}
+              {" "}
               {isShelfPallet && pendingShelfPlacement
                 ? `in ${pendingShelfPlacement.shelfId}, level ${pendingShelfPlacement.level}, slot ${pendingShelfPlacement.column + 1}/${pendingShelfPlacement.row + 1}`
                 : pendingFootprint
@@ -214,12 +219,12 @@ export default function AdminPanel({
       {!isRedrawing && <section aria-labelledby="add-item-title" className="space-y-4">
         <div>
           <p className="mt-1 text-xs text-gray-400">
-            Enter an ID and item type, then select a floor footprint or an open shelf slot.
+            Enter an ID and item type, then select an open slot.
           </p>
         </div>
 
         <form onSubmit={handleCreate} className="space-y-4">
-          <div className="space-y-1.5">
+          {itemType !== "wall" && <div className="space-y-1.5">
             <label htmlFor="new-pallet-id" className="block text-xs font-medium text-gray-300">Item ID</label>
             <input
               id="new-pallet-id"
@@ -235,7 +240,7 @@ export default function AdminPanel({
             <p id="new-pallet-id-limit" className="text-xs text-gray-500">
               {newSlotId.length}/{MAX_ITEM_ID_LENGTH} characters
             </p>
-          </div>
+          </div>}
 
           <div className="space-y-1.5">
             <label htmlFor="floor-item-type" className="block text-xs font-medium text-gray-300">Item type</label>
@@ -284,6 +289,12 @@ export default function AdminPanel({
             </div>
           )}
 
+          {itemType === "wall" && (
+            <p className="rounded-md border border-gray-700 bg-gray-950/60 px-3 py-2 text-xs text-gray-400">
+              Draw a horizontal or vertical wall one grid cell thick.
+            </p>
+          )}
+
           {isPlacingItem ? (
             <div className="flex items-center justify-between gap-3 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2.5">
               <div className="flex min-w-0 items-center gap-2">
@@ -301,11 +312,11 @@ export default function AdminPanel({
           ) : (
             <button
               type="button"
-              onClick={onStartPlacement}
-              disabled={!newSlotId.trim()}
+              onClick={() => onStartPlacement(itemType)}
+              disabled={!canStartPlacement}
               className="w-full rounded-md border border-gray-600 bg-gray-800 px-3 py-2.5 text-sm font-semibold text-gray-100 transition-colors hover:border-amber-400/70 hover:bg-gray-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Select a floor or shelf slot
+              Select a slot
             </button>
           )}
 
@@ -345,7 +356,7 @@ export default function AdminPanel({
           {(isShelfPallet ? pendingShelfPlacement : pendingFootprint) && !isPlacingItem && (
             <button
               type="submit"
-              disabled={!newSlotId.trim() || (isShelfPallet ? !shelfPlacementAvailable : !placementAvailable)}
+              disabled={!canStartPlacement || (isShelfPallet ? !shelfPlacementAvailable : !placementAvailable)}
               className="w-full rounded-md bg-amber-400 px-3 py-2.5 text-sm font-semibold text-gray-950 transition-colors hover:bg-amber-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Create {FLOOR_ITEM_LABELS[itemType].toLowerCase()}
@@ -375,7 +386,7 @@ export default function AdminPanel({
         </section>
       )}
       {/* Pilot Tester Provisioning Section (Supervisor Only) */}
-      {isSupervisor && (
+      {isAdmin && (
         <div className="pt-4 border-t border-gray-700 space-y-2">
           <label htmlFor="new-tester-username" className="text-xs text-emerald-400 font-mono font-bold block">
             👤 PROVISION PILOT TESTER

@@ -7,6 +7,7 @@ export const FLOOR_ITEM_STYLES: Record<FloorItemType, string> = {
   desk: styles.desk,
   shelf: styles.shelf,
   rack: styles.rack,
+  wall: styles.wall,
   other: styles.other,
 };
 

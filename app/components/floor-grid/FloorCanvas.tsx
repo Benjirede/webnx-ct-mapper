@@ -17,7 +17,17 @@ import {
 import PalletSlot from "./PalletSlot";
 import FloorNav from "./FloorNav";
 import ShelfView from "./ShelfView";
-import { CELL_HEIGHT, CELL_WIDTH, findNearestOpenPosition, getBayGridSize, type CanvasSize } from "./layoutPositions";
+import {
+  CELL_HEIGHT,
+  CELL_WIDTH,
+  findNearestOpenPosition,
+  findNearestWallPosition,
+  getBayGridSize,
+  getWallPositionForFootprint,
+  stopWallAtCollision,
+  wallsOverlapCollinearly,
+  type CanvasSize,
+} from "./layoutPositions";
 import type { BayId } from "./types";
 import styles from "./FloorCanvas.module.css";
 import itemStyles from "./PalletSlot.module.css";
@@ -53,6 +63,7 @@ const FLOOR_ITEM_DESCRIPTIONS: Record<Exclude<FloorItemType, "pallet">, string> 
   desk: "Workspace or work surface.",
   shelf: "Multi-tier storage for pallets.",
   rack: "Rack or equipment structure.",
+  wall: "Permanent wall or room boundary.",
   other: "Other mapped floor object.",
 };
 
@@ -62,6 +73,8 @@ interface DropPreview {
   widthCells: number;
   heightCells: number;
   isValid: boolean;
+  isWall?: boolean;
+  wallOrientation?: "horizontal" | "vertical";
 }
 
 interface Props {
@@ -86,11 +99,13 @@ interface Props {
     yPct: number,
     widthCells: number,
     heightCells: number,
+    wallOrientation?: "horizontal" | "vertical",
   ) => void;
   onCanvasSizeChange: (size: CanvasSize) => void;
   isPlacingItem: boolean;
   pendingFootprint: GridFootprint | null;
   placementAvailable: boolean;
+  isWallPlacement: boolean;
   onFootprintChange: (footprint: GridFootprint | null) => void;
   onFinishPlacement: () => void;
   shelfContents: PhysicalPallet[];
@@ -106,7 +121,7 @@ export default function FloorCanvas({
   fullscreenTargetRef, slots, selectedSlot, isAdminMode, onToggleAdmin, searchQuery, onSearchChange,
   searchMatchBayIds,
   isInspectorOpen, onToggleInspector, activeBay, onBayChange, onSelect, onClearSelection, onPalletDrop, onZoneMove, onCanvasSizeChange,
-  isPlacingItem, pendingFootprint, placementAvailable, onFootprintChange, onFinishPlacement,
+  isPlacingItem, pendingFootprint, placementAvailable, isWallPlacement, onFootprintChange, onFinishPlacement,
   shelfContents, expandedShelfId, onCloseShelf, onShelfDrop, onShelfPalletDrop,
   selectedShelfPlacement, onSelectShelfSlot,
 }: Props) {
@@ -115,7 +130,14 @@ export default function FloorCanvas({
   const zoomControlsRef = useRef<HTMLDivElement>(null);
   const panStartRef = useRef<{ pointerId: number; x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
   const suppressBackgroundClickRef = useRef(false);
-  const placementStartRef = useRef<{ pointerId: number; column: number; row: number } | null>(null);
+  const placementStartRef = useRef<{
+    pointerId: number;
+    column: number;
+    row: number;
+    startX: number;
+    startY: number;
+    axis: "horizontal" | "vertical" | null;
+  } | null>(null);
   const zoomAnchorRef = useRef<{ x: number; y: number } | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -280,25 +302,65 @@ export default function FloorCanvas({
         const rotated = next % 2 === 1;
         const widthCells = rotated ? draggedSlot.heightCells : draggedSlot.widthCells;
         const heightCells = rotated ? draggedSlot.widthCells : draggedSlot.heightCells;
+        const wallOrientation = draggedSlot.itemType === "wall"
+          ? (rotated
+              ? draggedSlot.wallOrientation === "horizontal" ? "vertical" : "horizontal"
+              : draggedSlot.wallOrientation ?? (draggedSlot.widthCells > draggedSlot.heightCells ? "horizontal" : "vertical"))
+          : undefined;
         const position = lastDragPositionRef.current;
         const canvas = canvasRef.current;
 
         if (position && canvas) {
-          const nearest = findNearestOpenPosition(
-            slots,
-            { width: canvas.clientWidth, height: canvas.clientHeight },
-            activeBay,
-            position.xPct,
-            position.yPct,
-            draggedSlot.id,
-            { widthCells, heightCells },
+          const isWall = draggedSlot.itemType === "wall";
+          const nearest = isWall
+            ? findNearestWallPosition(
+                { width: canvas.clientWidth, height: canvas.clientHeight },
+                activeBay,
+                position.xPct,
+                position.yPct,
+                { widthCells, heightCells, wallOrientation },
+              )
+            : findNearestOpenPosition(
+                slots,
+                { width: canvas.clientWidth, height: canvas.clientHeight },
+                activeBay,
+                position.xPct,
+                position.yPct,
+                draggedSlot.id,
+                { widthCells, heightCells },
+              );
+          const previewX = nearest?.xPos ?? position.xPct;
+          const previewY = nearest?.yPos ?? position.yPct;
+          const isValid = nearest !== null && (
+            !isWall ||
+            !slots.some((slot) =>
+              slot.itemType === "wall" &&
+              slot.id !== draggedSlot.id &&
+              wallsOverlapCollinearly(
+                {
+                  xPos: previewX,
+                  yPos: previewY,
+                  widthCells,
+                  heightCells,
+                  wallOrientation,
+                },
+                slot,
+                activeBay,
+              )
+            )
           );
+          if (isWall && !isValid) {
+            setDropPreview(null);
+            return current;
+          }
           setDropPreview({
             xPct: nearest?.xPos ?? position.xPct,
             yPct: nearest?.yPos ?? position.yPct,
             widthCells,
             heightCells,
-            isValid: nearest !== null,
+            isValid,
+            isWall,
+            wallOrientation,
           });
         }
         return next;
@@ -329,7 +391,12 @@ export default function FloorCanvas({
       const rotated = rotationQuarterTurns % 2 === 1;
       const widthCells = rotated ? draggedItem?.heightCells ?? 1 : draggedItem?.widthCells ?? 1;
       const heightCells = rotated ? draggedItem?.widthCells ?? 1 : draggedItem?.heightCells ?? 1;
-      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells);
+      const wallOrientation = draggedItem?.itemType === "wall"
+        ? (rotated
+            ? draggedItem.wallOrientation === "horizontal" ? "vertical" : "horizontal"
+            : draggedItem.wallOrientation ?? (draggedItem.widthCells > draggedItem.heightCells ? "horizontal" : "vertical"))
+        : undefined;
+      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells, wallOrientation);
     }
     else onShelfPalletDrop(sourceId, xPct, yPct);
     setRotationQuarterTurns(0);
@@ -383,21 +450,59 @@ export default function FloorCanvas({
     const rotated = rotationQuarterTurns % 2 === 1;
     const widthCells = rotated ? draggedSlot.heightCells : draggedSlot.widthCells;
     const heightCells = rotated ? draggedSlot.widthCells : draggedSlot.heightCells;
-    const nearest = findNearestOpenPosition(
-      slots,
-      { width: rect.width, height: rect.height },
-      activeBay,
-      xPct,
-      yPct,
-      draggedSlot.id,
-      { widthCells, heightCells },
+    const isWall = draggedSlot.itemType === "wall";
+    const wallOrientation = isWall
+      ? (rotated
+          ? draggedSlot.wallOrientation === "horizontal" ? "vertical" : "horizontal"
+          : draggedSlot.wallOrientation ?? (draggedSlot.widthCells > draggedSlot.heightCells ? "horizontal" : "vertical"))
+      : undefined;
+    const nearest = isWall
+      ? findNearestWallPosition(
+          { width: rect.width, height: rect.height },
+          activeBay,
+          xPct,
+          yPct,
+          { widthCells, heightCells, wallOrientation },
+        )
+      : findNearestOpenPosition(
+          slots,
+          { width: rect.width, height: rect.height },
+          activeBay,
+          xPct,
+          yPct,
+          draggedSlot.id,
+          { widthCells, heightCells },
+        );
+    const isValid = nearest !== null && (
+      !isWall ||
+      !slots.some((slot) =>
+        slot.itemType === "wall" &&
+        slot.id !== draggedSlot.id &&
+        wallsOverlapCollinearly(
+          {
+            xPos: nearest?.xPos ?? xPct,
+            yPos: nearest?.yPos ?? yPct,
+            widthCells,
+            heightCells,
+            wallOrientation,
+          },
+          slot,
+          activeBay,
+        )
+      )
     );
+    if (isWall && !isValid) {
+      setDropPreview(null);
+      return;
+    }
     setDropPreview({
       xPct: nearest?.xPos ?? xPct,
       yPct: nearest?.yPos ?? yPct,
       widthCells,
       heightCells,
-      isValid: nearest !== null,
+      isValid,
+      isWall,
+      wallOrientation,
     });
   };
 
@@ -412,10 +517,12 @@ export default function FloorCanvas({
       startY: event.clientY,
       moved: false,
     };
-    setDraggedSlot(slot);
-    setDropPreview(null);
-    setRotationQuarterTurns(0);
-    lastDragPositionRef.current = null;
+    if (slot.itemType !== "wall") {
+      setDraggedSlot(slot);
+      setDropPreview(null);
+      setRotationQuarterTurns(0);
+      lastDragPositionRef.current = null;
+    }
   };
 
   const handleItemPointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -423,8 +530,17 @@ export default function FloorCanvas({
     if (drag?.pointerId !== event.pointerId) return;
     if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 4) {
       drag.moved = true;
+      if (!draggedSlot) {
+        const slot = slots.find((item) => item.id === drag.slotId);
+        if (slot) {
+          setDraggedSlot(slot);
+          setDropPreview(null);
+          setRotationQuarterTurns(0);
+          lastDragPositionRef.current = null;
+        }
+      }
     }
-    updateDropPreview(event.clientX, event.clientY);
+    if (drag.moved) updateDropPreview(event.clientX, event.clientY);
   };
 
   const handleItemPointerUp = (event: React.PointerEvent<HTMLButtonElement>) => {
@@ -442,6 +558,7 @@ export default function FloorCanvas({
     }
 
     if (
+      pointerDragRef.current.moved &&
       canvas &&
       rect &&
       event.clientX >= rect.left &&
@@ -452,12 +569,29 @@ export default function FloorCanvas({
       draggedItem &&
       !draggedItem.parentId
     ) {
+      if (
+        draggedItem.itemType === "wall" &&
+        dropPreview &&
+        !dropPreview.isValid
+      ) {
+        pointerDragRef.current = null;
+        setDraggedSlot(null);
+        setDropPreview(null);
+        setRotationQuarterTurns(0);
+        lastDragPositionRef.current = null;
+        return;
+      }
       const xPct = ((event.clientX - rect.left) / rect.width) * 100;
       const yPct = ((event.clientY - rect.top) / rect.height) * 100;
       const rotated = rotationQuarterTurns % 2 === 1;
       const widthCells = rotated ? draggedItem.heightCells : draggedItem.widthCells;
       const heightCells = rotated ? draggedItem.widthCells : draggedItem.heightCells;
-      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells);
+      const wallOrientation = draggedItem.itemType === "wall"
+        ? (rotated
+            ? draggedItem.wallOrientation === "horizontal" ? "vertical" : "horizontal"
+            : draggedItem.wallOrientation ?? (draggedItem.widthCells > draggedItem.heightCells ? "horizontal" : "vertical"))
+        : undefined;
+      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells, wallOrientation);
     }
 
     pointerDragRef.current = null;
@@ -486,7 +620,14 @@ export default function FloorCanvas({
 
       const column = Math.max(0, Math.min(gridSize.columns - 1, Math.floor((e.clientX - rect.left) / rect.width * gridSize.columns)));
       const row = Math.max(0, Math.min(gridSize.rows - 1, Math.floor((e.clientY - rect.top) / rect.height * gridSize.rows)));
-      placementStartRef.current = { pointerId: e.pointerId, column, row };
+      placementStartRef.current = {
+        pointerId: e.pointerId,
+        column,
+        row,
+        startX: e.clientX,
+        startY: e.clientY,
+        axis: null,
+      };
       onFootprintChange({ column, row, widthCells: 1, heightCells: 1 });
       viewport.setPointerCapture(e.pointerId);
       e.preventDefault();
@@ -514,11 +655,40 @@ export default function FloorCanvas({
       const row = Math.max(0, Math.min(gridSize.rows - 1, Math.floor((e.clientY - rect.top) / rect.height * gridSize.rows)));
       const left = Math.min(placementStart.column, column);
       const top = Math.min(placementStart.row, row);
+      if (isWallPlacement) {
+        const deltaX = Math.abs(e.clientX - placementStart.startX);
+        const deltaY = Math.abs(e.clientY - placementStart.startY);
+        const axisThreshold = 12;
+        if (Math.max(deltaX, deltaY) > axisThreshold) {
+          const nextAxis = deltaX >= deltaY * 1.15
+            ? "horizontal"
+            : deltaY >= deltaX * 1.15
+              ? "vertical"
+              : placementStart.axis;
+          if (nextAxis) placementStart.axis = nextAxis;
+        }
+      }
+      const wallAxis = placementStart.axis;
+      let footprint = {
+        column: wallAxis === "vertical" ? placementStart.column : left,
+        row: wallAxis === "horizontal" ? placementStart.row : top,
+        widthCells: wallAxis === "vertical" ? 1 : Math.abs(column - placementStart.column) + 1,
+        heightCells: wallAxis === "horizontal" ? 1 : Math.abs(row - placementStart.row) + 1,
+        wallOrientation: wallAxis ?? undefined,
+      };
+      if (isWallPlacement && wallAxis) {
+        footprint = stopWallAtCollision(
+          placementStart.column,
+          placementStart.row,
+          column,
+          row,
+          wallAxis,
+          slots,
+          activeBay,
+        );
+      }
       onFootprintChange({
-        column: left,
-        row: top,
-        widthCells: Math.abs(column - placementStart.column) + 1,
-        heightCells: Math.abs(row - placementStart.row) + 1,
+        ...footprint,
       });
       return;
     }
@@ -584,6 +754,9 @@ export default function FloorCanvas({
     else storedByShelf.set(pallet.parentId, [pallet]);
   }
   const matchesQuery = (pallet: PhysicalPallet) => matchesSearchQuery(pallet, query);
+  const wallPlacementPosition = isWallPlacement && pendingFootprint
+    ? getWallPositionForFootprint(activeBay, pendingFootprint)
+    : null;
 
   return (
     <section
@@ -786,12 +959,22 @@ export default function FloorCanvas({
             {pendingFootprint && (
               <div
                 aria-hidden="true"
-                className={`${styles.placementPreview} ${placementAvailable ? styles.placementAvailable : styles.placementBlocked}`}
+                className={`${styles.placementPreview} ${isWallPlacement ? styles.wallPlacementPreview : ""} ${
+                  placementAvailable ? styles.placementAvailable : styles.placementBlocked
+                }`}
                 style={{
-                  left: `${pendingFootprint.column / gridSize.columns * 100}%`,
-                  top: `${pendingFootprint.row / gridSize.rows * 100}%`,
-                  width: `${pendingFootprint.widthCells / gridSize.columns * 100}%`,
-                  height: `${pendingFootprint.heightCells / gridSize.rows * 100}%`,
+                  left: `${wallPlacementPosition?.xPos ?? pendingFootprint.column / gridSize.columns * 100}%`,
+                  top: `${wallPlacementPosition?.yPos ?? pendingFootprint.row / gridSize.rows * 100}%`,
+                  width: isWallPlacement
+                    ? pendingFootprint.wallOrientation === "horizontal"
+                      ? `${pendingFootprint.widthCells / gridSize.columns * 100}%`
+                      : "10px"
+                    : `${pendingFootprint.widthCells / gridSize.columns * 100}%`,
+                  height: isWallPlacement
+                    ? pendingFootprint.wallOrientation === "horizontal"
+                      ? "10px"
+                      : `${pendingFootprint.heightCells / gridSize.rows * 100}%`
+                    : `${pendingFootprint.heightCells / gridSize.rows * 100}%`,
                 }}
               />
             )}
@@ -799,12 +982,22 @@ export default function FloorCanvas({
             {dropPreview && (
               <div
                 aria-hidden="true"
-                className={`${styles.dropPreview} ${dropPreview.isValid ? styles.dropPreviewAvailable : styles.dropPreviewBlocked}`}
+                className={`${styles.dropPreview} ${dropPreview.isWall ? styles.wallDropPreview : ""} ${
+                  dropPreview.isValid ? styles.dropPreviewAvailable : styles.dropPreviewBlocked
+                }`}
                 style={{
                   left: `${dropPreview.xPct}%`,
                   top: `${dropPreview.yPct}%`,
-                  width: `${dropPreview.widthCells / gridSize.columns * 100}%`,
-                  height: `${dropPreview.heightCells / gridSize.rows * 100}%`,
+                  width: dropPreview.isWall
+                    ? dropPreview.wallOrientation === "horizontal"
+                      ? `${dropPreview.widthCells / gridSize.columns * 100}%`
+                      : "10px"
+                    : `${dropPreview.widthCells / gridSize.columns * 100}%`,
+                  height: dropPreview.isWall
+                    ? dropPreview.wallOrientation === "horizontal"
+                      ? "10px"
+                      : `${dropPreview.heightCells / gridSize.rows * 100}%`
+                    : `${dropPreview.heightCells / gridSize.rows * 100}%`,
                 }}
               />
             )}

@@ -39,6 +39,14 @@ export default function PalletSlot({
   const isContainer = levelCount > 0;
   const capacity = slot.widthCells * slot.heightCells * levelCount;
   const status = slot.status ?? "empty";
+  const isWall = slot.itemType === "wall";
+  const isHorizontalWall = isWall &&
+    (slot.wallOrientation
+      ? slot.wallOrientation === "horizontal"
+      : slot.widthCells > slot.heightCells);
+  const wallThickness = 10;
+  const wallWidth = isHorizontalWall ? slot.widthCells * CELL_WIDTH + wallThickness : wallThickness;
+  const wallHeight = isHorizontalWall ? wallThickness : slot.heightCells * CELL_HEIGHT + wallThickness;
 
   const handleDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData("text/source-id", slot.id);
@@ -84,14 +92,16 @@ export default function PalletSlot({
       onDragOver={(e) => e.preventDefault()}
       onDrop={handleDrop}
       onDragEnd={onItemDragEnd}
-      className={styles.positioner}
+      className={`${styles.positioner} ${isWall ? styles.wallPositioner : ""}`}
     >
       <button
         type="button"
         aria-expanded={isContainer ? isExpanded : undefined}
         aria-label={slot.itemType === "pallet"
           ? `${slot.id}, ${PALLET_STATUS_LABELS[status]}${slot.projectId ? `, ${slot.projectId}` : ""}`
-          : slot.id}
+          : isWall
+            ? "Wall"
+            : slot.id}
         title={slot.itemType === "pallet"
           ? `${PALLET_STATUS_LABELS[status]}${slot.projectId ? ` · ${slot.projectId}` : ""}`
           : undefined}
@@ -109,8 +119,8 @@ export default function PalletSlot({
         }}
         onPointerCancel={onItemDragEnd}
         style={{
-          width: `${Math.max(32, slot.widthCells * CELL_WIDTH - 8)}px`,
-          height: `${Math.max(28, slot.heightCells * CELL_HEIGHT - 8)}px`,
+          width: `${isWall ? wallWidth : Math.max(32, slot.widthCells * CELL_WIDTH - 8)}px`,
+          height: `${isWall ? wallHeight : Math.max(28, slot.heightCells * CELL_HEIGHT - 8)}px`,
         }}
         className={`${styles.slotButton} ${FLOOR_ITEM_STYLES[slot.itemType]} ${
           slot.itemType === "pallet" ? PALLET_STATUS_STYLES[status] : ""
@@ -122,11 +132,11 @@ export default function PalletSlot({
                 ? "cursor-grab active:cursor-grabbing"
                 : "cursor-pointer"
               : "cursor-pointer"
-        } ${isSelected ? "ring-2 ring-emerald-400 z-10 scale-105" : ""} ${
+        } ${isSelected && !isWall ? "ring-2 ring-emerald-400 z-10 scale-105" : ""} ${
           matchesSearch ? styles.searchMatch : ""
         }`}
       >
-        <div className="flex justify-between items-start w-full">
+        {!isWall && <div className="flex justify-between items-start w-full">
           <span className="text-[9px] font-mono bg-gray-950/80 text-gray-100 px-1 rounded font-bold truncate max-w-[70px]">
             {slot.id}
           </span>
@@ -135,8 +145,8 @@ export default function PalletSlot({
               isAdminMode ? "bg-amber-300" : slot.isOccupied ? "bg-amber-300 animate-pulse" : "bg-white/70"
             }`}
           ></span>
-        </div>
-        {slot.itemType === "pallet" ? (
+        </div>}
+        {isWall ? null : slot.itemType === "pallet" ? (
           <div className={styles.palletCardDetails}>
             <span className={`${styles.palletStatusLabel} truncate`}>
               {PALLET_STATUS_GLYPHS[status] && (

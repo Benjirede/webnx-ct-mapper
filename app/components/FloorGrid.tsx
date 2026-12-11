@@ -48,6 +48,7 @@ export default function FloorGrid() {
             isPlacingItem={layout.isPlacingItem}
             pendingFootprint={layout.pendingFootprint}
             placementAvailable={layout.placementAvailable}
+            isWallPlacement={layout.isWallPlacement}
             onFootprintChange={layout.setPendingFootprint}
             onFinishPlacement={layout.finishItemPlacement}
             shelfContents={layout.shelfContents}

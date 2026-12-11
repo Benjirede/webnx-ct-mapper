@@ -13,7 +13,14 @@ import {
   matchesSearchQuery,
 } from "./types";
 import { deleteSlot, fetchLayout, postSlot } from "./api";
-import { findNearestOpenPosition, getPositionForFootprint, type CanvasSize } from "./layoutPositions";
+import {
+  findNearestOpenPosition,
+  findNearestWallPosition,
+  getPositionForFootprint,
+  getWallPositionForFootprint,
+  wallsOverlapCollinearly,
+  type CanvasSize,
+} from "./layoutPositions";
 
 export function useFloorLayout() {
   const [slots, setSlots] = useState<PhysicalPallet[]>([]);
@@ -27,6 +34,7 @@ export function useFloorLayout() {
   const [pendingFootprint, setPendingFootprint] = useState<GridFootprint | null>(null);
   const [pendingShelfPlacement, setPendingShelfPlacement] = useState<ShelfPlacement | null>(null);
   const [redrawingItemId, setRedrawingItemId] = useState<string | null>(null);
+  const [placementItemType, setPlacementItemType] = useState<FloorItemType | null>(null);
   const [expandedShelfId, setExpandedShelfId] = useState<string | null>(null);
 
   const bayItems = slots.filter((slot) => slot.bayId === activeBay);
@@ -54,7 +62,9 @@ export function useFloorLayout() {
     : true;
   const placementAvailable = pendingFootprint
     ? Boolean(
-      getPositionForFootprint(activeSlots, activeBay, pendingFootprint, redrawingItemId ?? undefined)
+      placementItemType === "wall"
+        ? getWallPositionForFootprint(activeBay, pendingFootprint)
+        : getPositionForFootprint(activeSlots, activeBay, pendingFootprint, redrawingItemId ?? undefined)
       ) && redrawCapacityAvailable
     : false;
   const activeShelves = activeSlots.filter((slot) => hasLevels(slot.itemType));
@@ -90,6 +100,7 @@ export function useFloorLayout() {
     setPendingFootprint(null);
     setPendingShelfPlacement(null);
     setRedrawingItemId(null);
+    setPlacementItemType(null);
     setIsPlacingItem(false);
     setExpandedShelfId(null);
   };
@@ -106,6 +117,7 @@ export function useFloorLayout() {
     setPendingFootprint(null);
     setPendingShelfPlacement(null);
     setRedrawingItemId(null);
+    setPlacementItemType(null);
     setIsPlacingItem(false);
     setExpandedShelfId(null);
   };
@@ -141,12 +153,14 @@ export function useFloorLayout() {
     setPendingFootprint(null);
     setPendingShelfPlacement(null);
     setRedrawingItemId(selectedSlot.id);
+    setPlacementItemType(selectedSlot.itemType);
     setExpandedShelfId(null);
     setIsPlacingItem(true);
   };
 
   const cancelRedraw = () => {
     setRedrawingItemId(null);
+    setPlacementItemType(null);
     setPendingFootprint(null);
     setIsPlacingItem(false);
   };
@@ -167,6 +181,7 @@ export function useFloorLayout() {
       ...target,
       widthCells: pendingFootprint.widthCells,
       heightCells: pendingFootprint.heightCells,
+      wallOrientation: pendingFootprint.wallOrientation,
       ...position,
       action: "redraw",
     };
@@ -181,6 +196,7 @@ export function useFloorLayout() {
       setSlots((prev) => prev.map((slot) => (slot.id === redrawingItemId ? savedItem : slot)));
       setSelectedSlot((prev) => (prev?.id === redrawingItemId ? savedItem : prev));
       setRedrawingItemId(null);
+      setPlacementItemType(null);
       setPendingFootprint(null);
       setIsPlacingItem(false);
       return true;
@@ -295,8 +311,15 @@ export function useFloorLayout() {
     status: PalletStatus = "empty",
     shelfPlacement?: ShelfPlacement,
   ) => {
-    if (!newId.trim()) return false;
-    const finalId = newId.trim().toUpperCase();
+    const wallIdPrefix = `W-${activeBay.toUpperCase()}-`;
+    let wallSequence = 1;
+    while (slots.some((slot) => slot.id === `${wallIdPrefix}${wallSequence}`)) {
+      wallSequence += 1;
+    }
+    const finalId = itemType === "wall"
+      ? `${wallIdPrefix}${wallSequence}`
+      : newId.trim().toUpperCase();
+    if (!finalId) return false;
 
     if (slots.some((s) => s.id === finalId)) {
       alert("A location bay with that name already exists on the map blueprint!");
@@ -327,9 +350,39 @@ export function useFloorLayout() {
       }
       position = { xPos: shelf.xPos, yPos: shelf.yPos };
     } else {
-      position = getPositionForFootprint(activeSlots, activeBay, footprint);
+      if (
+        itemType === "wall" &&
+        footprint.widthCells > 1 &&
+        footprint.heightCells > 1
+      ) {
+        alert("Walls must be one grid cell thick. Draw a horizontal or vertical wall.");
+        return false;
+      }
+      position = itemType === "wall"
+        ? getWallPositionForFootprint(activeBay, footprint)
+        : getPositionForFootprint(activeSlots, activeBay, footprint);
       if (!position) {
         alert("That pallet footprint is out of bounds or overlaps an existing slot.");
+        return false;
+      }
+      const wallPosition = position;
+      if (
+        itemType === "wall" &&
+        slots.some((slot) =>
+          slot.itemType === "wall" &&
+          wallsOverlapCollinearly(
+            {
+              xPos: wallPosition.xPos,
+              yPos: wallPosition.yPos,
+              widthCells: footprint.widthCells,
+              heightCells: footprint.heightCells,
+            },
+            slot,
+            activeBay,
+          )
+        )
+      ) {
+        alert("Walls cannot overlap another wall.");
         return false;
       }
     }
@@ -342,6 +395,7 @@ export function useFloorLayout() {
       widthCells: footprint.widthCells,
       heightCells: footprint.heightCells,
       isOccupied: Boolean(shelfPlacement),
+      wallOrientation: itemType === "wall" ? footprint.wallOrientation : undefined,
       projectId: "",
       notes: "",
       ...(hasLevels(itemType) ? { levels: levels ?? DEFAULT_LEVEL } : {}),
@@ -381,29 +435,67 @@ export function useFloorLayout() {
     yPct: number,
     widthCells: number,
     heightCells: number,
+    wallOrientation?: "horizontal" | "vertical",
   ) => {
     const target = slots.find((s) => s.id === sourceId);
     if (!target || target.parentId) return;
+    if (
+      target.itemType === "wall" &&
+      widthCells > 1 &&
+      heightCells > 1
+    ) {
+      alert("Walls must be one grid cell thick. Draw a horizontal or vertical wall.");
+      return;
+    }
     if (hasLevels(target.itemType)) {
       setSelectedSlot(null);
       setExpandedShelfId(null);
     }
 
-    const position = findNearestOpenPosition(
-      activeSlots,
-      canvasSize,
-      activeBay,
-      xPct,
-      yPct,
-      sourceId,
-      { widthCells, heightCells },
-    );
+    const position = target.itemType === "wall"
+      ? findNearestWallPosition(
+          canvasSize,
+          activeBay,
+          xPct,
+          yPct,
+          { widthCells, heightCells, wallOrientation },
+        )
+      : findNearestOpenPosition(
+          activeSlots,
+          canvasSize,
+          activeBay,
+          xPct,
+          yPct,
+          sourceId,
+          { widthCells, heightCells },
+        );
     if (!position) {
       alert("No open pallet-sized location is available on the floor layout.");
       return;
     }
+    if (
+      target.itemType === "wall" &&
+      slots.some((slot) =>
+        slot.id !== sourceId &&
+        slot.itemType === "wall" &&
+        wallsOverlapCollinearly(
+          { ...position, widthCells, heightCells },
+          slot,
+          activeBay,
+        )
+      )
+    ) {
+      return;
+    }
 
-    const updated = { ...target, bayId: activeBay, widthCells, heightCells, ...position };
+    const updated = {
+      ...target,
+      bayId: activeBay,
+      widthCells,
+      heightCells,
+      wallOrientation,
+      ...position,
+    };
     try {
       const result = await postSlot(updated);
       if (!result.ok) {
@@ -622,22 +714,25 @@ export function useFloorLayout() {
     isPlacingItem,
     pendingFootprint,
     placementAvailable,
+    isWallPlacement: placementItemType === "wall",
     isRedrawing: Boolean(redrawingItemId),
     pendingShelfPlacement,
     shelfPlacementAvailable,
     setCanvasSize,
     setSearchQuery,
     setPendingFootprint,
-    startItemPlacement: () => {
+    startItemPlacement: (itemType: FloorItemType) => {
       setPendingFootprint(null);
       setPendingShelfPlacement(null);
       setRedrawingItemId(null);
+      setPlacementItemType(itemType);
       setIsPlacingItem(true);
     },
     cancelPalletPlacement: () => {
       setPendingFootprint(null);
       setPendingShelfPlacement(null);
       setRedrawingItemId(null);
+      setPlacementItemType(null);
       setIsPlacingItem(false);
     },
     finishItemPlacement: () => setIsPlacingItem(false),
