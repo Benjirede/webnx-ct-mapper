@@ -9,6 +9,36 @@
   flex-direction: column;
 }
 
+.fullscreenEntering {
+  animation: fullscreen-enter 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.fullscreenExiting {
+  animation: fullscreen-exit 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes fullscreen-enter {
+  from {
+    opacity: 0.72;
+    transform: scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes fullscreen-exit {
+  from {
+    opacity: 1;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0.72;
+    transform: scale(0.985);
+  }
+}
+
 .floorLegendCollapse {
   display: grid;
   grid-template-rows: 1fr;
@@ -254,6 +284,32 @@
   height: 1.125rem;
 }
 
+.toggleIconStack {
+  position: relative;
+  display: grid;
+  width: 1.125rem;
+  height: 1.125rem;
+  place-items: center;
+}
+
+.toggleIconStack svg {
+  position: absolute;
+  grid-area: 1 / 1;
+  transition:
+    opacity 360ms ease,
+    transform 360ms ease;
+}
+
+.toggleIconActive {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+}
+
+.toggleIconInactive {
+  opacity: 0;
+  transform: scale(0.72) rotate(-8deg);
+}
+
 .legendToggleOpen {
   transform: rotate(180deg);
 }
@@ -306,6 +362,43 @@
   margin-inline: auto;
   background-color: #030712;
   transition: background-color 650ms ease;
+}
+
+.mapStage {
+  margin-inline: auto;
+}
+
+.fullscreenCanvas .mapStage {
+  width: 100% !important;
+}
+
+.flowIndicator {
+  display: flex;
+  height: 6rem;
+  align-items: center;
+  justify-content: center;
+  align-content: center;
+  gap: 1.25rem;
+  color: #6b7280;
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.55;
+  user-select: none;
+}
+
+.flowIndicatorDown {
+  transform: translateY(1.8rem);
+}
+
+.flowIndicator svg {
+  width: 10rem;
+  height: 3.5rem;
+  flex: 0 0 auto;
+  overflow: visible;
+  transform: scaleX(1.5);
+  color: #6b7280;
 }
 
 .mapCanvas::before,
@@ -416,6 +509,9 @@
   .viewport,
   .toolbarButton,
   .panelToggle,
+  .toggleIconStack svg,
+  .fullscreenEntering,
+  .fullscreenExiting,
   .floorLegendCollapse,
   .mapCanvas,
   .mapCanvas::before,

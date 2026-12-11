@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type RefO
 import {
   FLOOR_ITEM_LABELS,
   FLOOR_ITEM_TYPES,
+  BAY_IDS,
   MAX_SEARCH_QUERY_LENGTH,
   matchesSearchQuery,
   PALLET_STATUS_GLYPHS,
@@ -25,9 +26,10 @@ import {
   PALLET_STATUS_BADGES,
   PALLET_STATUS_STYLES,
 } from "./floorItemStyles";
-import { BsLayoutSidebarReverse } from "react-icons/bs";
+import { BsLayoutSidebar, BsLayoutSidebarReverse } from "react-icons/bs";
 import { LuGrid2X2Check, LuGrid2X2X } from "react-icons/lu";
 import { RiFullscreenFill, RiFullscreenExitLine } from "react-icons/ri";
+import { BiSolidDownArrow, BiSolidUpArrow } from "react-icons/bi";
 
 const MIN_ZOOM = 50;
 const MAX_ZOOM = 200;
@@ -117,6 +119,7 @@ export default function FloorCanvas({
   const zoomAnchorRef = useRef<{ x: number; y: number } | null>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [fullscreenTransition, setFullscreenTransition] = useState<"entering" | "exiting" | null>(null);
   const [fullscreenError, setFullscreenError] = useState("");
   const [zoomLevel, setZoomLevel] = useState(100);
   const [isGridVisible, setIsGridVisible] = useState(false);
@@ -140,6 +143,9 @@ export default function FloorCanvas({
   const canvasScale = fitScale * zoomLevel / 100;
   const cellWidth = CELL_WIDTH * canvasScale;
   const cellHeight = CELL_HEIGHT * canvasScale;
+  const bayNumber = Number(activeBay.slice(-1));
+  const previousBay = bayNumber > 1 ? `Bay ${bayNumber - 1}` : null;
+  const nextBay = bayNumber < BAY_IDS.length ? `Bay ${bayNumber + 1}` : null;
 
   useLayoutEffect(() => {
     const anchor = zoomAnchorRef.current;
@@ -211,7 +217,9 @@ export default function FloorCanvas({
     if (!target) return;
 
     try {
-      if (document.fullscreenElement === target) {
+      const isExiting = document.fullscreenElement === target;
+      setFullscreenTransition(isExiting ? "exiting" : "entering");
+      if (isExiting) {
         await document.exitFullscreen();
       } else {
         await target.requestFullscreen();
@@ -219,8 +227,10 @@ export default function FloorCanvas({
       setIsFullscreen(document.fullscreenElement === target);
       if (viewportRef.current) setViewportWidth(viewportRef.current.clientWidth);
       setFullscreenError("");
+      window.setTimeout(() => setFullscreenTransition(null), 900);
     } catch {
       setFullscreenError("Fullscreen is unavailable in this browser.");
+      setFullscreenTransition(null);
     }
   };
 
@@ -576,7 +586,15 @@ export default function FloorCanvas({
   const matchesQuery = (pallet: PhysicalPallet) => matchesSearchQuery(pallet, query);
 
   return (
-    <section className={`${styles.fullscreenSection} ${isFullscreen ? styles.fullscreenCanvas : ""} min-w-0`}>
+    <section
+      className={`${styles.fullscreenSection} ${isFullscreen ? styles.fullscreenCanvas : ""} ${
+        fullscreenTransition === "entering"
+          ? styles.fullscreenEntering
+          : fullscreenTransition === "exiting"
+            ? styles.fullscreenExiting
+            : ""
+      } min-w-0`}
+    >
       <FloorNav
         activeBay={activeBay}
         onBayChange={onBayChange}
@@ -661,27 +679,16 @@ export default function FloorCanvas({
           <div className={styles.toolbarGroup}>
             <button
               type="button"
-              className={`${styles.panelToggle} ${isFullscreen ? styles.activeGridToggle : ""}`}
-              onClick={() => void toggleFullscreen()}
-              aria-label={isFullscreen ? "Exit fullscreen floor plan" : "View fullscreen floor plan"}
-              aria-pressed={isFullscreen}
-              title={isFullscreen ? "Exit fullscreen floor plan" : "View fullscreen floor plan"}
-            >
-              {isFullscreen ? (
-                <RiFullscreenExitLine aria-hidden="true" />
-              ) : (
-                <RiFullscreenFill aria-hidden="true" />
-              )}
-            </button>
-            <button
-              type="button"
               onClick={() => setIsGridVisible((visible) => !visible)}
               className={`${styles.panelToggle} ${isGridVisible ? styles.activeGridToggle : ""}`}
               aria-pressed={isGridVisible}
               aria-label={`${isGridVisible ? "Hide" : "Show"} floor grid`}
               title={`Grid ${isGridVisible ? "on" : "off"}`}
             >
-              {isGridVisible ? <LuGrid2X2Check aria-hidden="true" /> : <LuGrid2X2X aria-hidden="true" />}
+              <span className={styles.toggleIconStack} aria-hidden="true">
+                <LuGrid2X2Check className={isGridVisible ? styles.toggleIconActive : styles.toggleIconInactive} />
+                <LuGrid2X2X className={isGridVisible ? styles.toggleIconInactive : styles.toggleIconActive} />
+              </span>
             </button>
             <button
               type="button"
@@ -713,7 +720,23 @@ export default function FloorCanvas({
               aria-label="Inspector panel"
               title={`${isInspectorOpen ? "Hide" : "Show"} inspector (I)`}
             >
-              <BsLayoutSidebarReverse aria-hidden="true" focusable="false" />
+              <span className={styles.toggleIconStack} aria-hidden="true">
+                <BsLayoutSidebar className={isInspectorOpen ? styles.toggleIconActive : styles.toggleIconInactive} />
+                <BsLayoutSidebarReverse className={isInspectorOpen ? styles.toggleIconInactive : styles.toggleIconActive} />
+              </span>
+            </button>
+            <button
+              type="button"
+              className={`${styles.panelToggle} ${isFullscreen ? styles.activeGridToggle : ""}`}
+              onClick={() => void toggleFullscreen()}
+              aria-label={isFullscreen ? "Exit fullscreen floor plan" : "View fullscreen floor plan"}
+              aria-pressed={isFullscreen}
+              title={isFullscreen ? "Exit fullscreen floor plan" : "View fullscreen floor plan"}
+            >
+              <span className={styles.toggleIconStack} aria-hidden="true">
+                <RiFullscreenExitLine className={isFullscreen ? styles.toggleIconActive : styles.toggleIconInactive} />
+                <RiFullscreenFill className={isFullscreen ? styles.toggleIconInactive : styles.toggleIconActive} />
+              </span>
             </button>
           </div>
         </div>
@@ -737,96 +760,115 @@ export default function FloorCanvas({
         }`}
       >
         <div
-          ref={canvasRef}
-          onDragOver={handleCanvasDragOver}
-          onDragLeave={handleCanvasDragLeave}
-          onDrop={handleDrop}
-          className={`${styles.mapCanvas} ${isGridVisible ? styles.blueprint : ""}`}
+          className={styles.mapStage}
           style={{
             width: gridSize.columns * cellWidth,
-            height: gridSize.rows * cellHeight,
-            backgroundSize: `${cellWidth}px ${cellHeight}px`,
           }}
         >
-          {pendingFootprint && (
-            <div
-              aria-hidden="true"
-              className={`${styles.placementPreview} ${placementAvailable ? styles.placementAvailable : styles.placementBlocked}`}
-              style={{
-                left: `${pendingFootprint.column / gridSize.columns * 100}%`,
-                top: `${pendingFootprint.row / gridSize.rows * 100}%`,
-                width: `${pendingFootprint.widthCells / gridSize.columns * 100}%`,
-                height: `${pendingFootprint.heightCells / gridSize.rows * 100}%`,
-              }}
-            />
+          {previousBay && (
+            <div className={`${styles.flowIndicator} ${styles.flowIndicatorUp}`} data-no-pan aria-label={`Flow from ${previousBay}`}>
+              <BiSolidUpArrow aria-hidden="true" />
+              <span>{previousBay}</span>
+            </div>
           )}
+          <div
+            ref={canvasRef}
+            onDragOver={handleCanvasDragOver}
+            onDragLeave={handleCanvasDragLeave}
+            onDrop={handleDrop}
+            className={`${styles.mapCanvas} ${isGridVisible ? styles.blueprint : ""}`}
+            style={{
+              width: "100%",
+              height: gridSize.rows * cellHeight,
+              backgroundSize: `${cellWidth}px ${cellHeight}px`,
+            }}
+          >
+            {pendingFootprint && (
+              <div
+                aria-hidden="true"
+                className={`${styles.placementPreview} ${placementAvailable ? styles.placementAvailable : styles.placementBlocked}`}
+                style={{
+                  left: `${pendingFootprint.column / gridSize.columns * 100}%`,
+                  top: `${pendingFootprint.row / gridSize.rows * 100}%`,
+                  width: `${pendingFootprint.widthCells / gridSize.columns * 100}%`,
+                  height: `${pendingFootprint.heightCells / gridSize.rows * 100}%`,
+                }}
+              />
+            )}
 
-          {dropPreview && (
-            <div
-              aria-hidden="true"
-              className={`${styles.dropPreview} ${dropPreview.isValid ? styles.dropPreviewAvailable : styles.dropPreviewBlocked}`}
-              style={{
-                left: `${dropPreview.xPct}%`,
-                top: `${dropPreview.yPct}%`,
-                width: `${dropPreview.widthCells / gridSize.columns * 100}%`,
-                height: `${dropPreview.heightCells / gridSize.rows * 100}%`,
-              }}
-            />
-          )}
+            {dropPreview && (
+              <div
+                aria-hidden="true"
+                className={`${styles.dropPreview} ${dropPreview.isValid ? styles.dropPreviewAvailable : styles.dropPreviewBlocked}`}
+                style={{
+                  left: `${dropPreview.xPct}%`,
+                  top: `${dropPreview.yPct}%`,
+                  width: `${dropPreview.widthCells / gridSize.columns * 100}%`,
+                  height: `${dropPreview.heightCells / gridSize.rows * 100}%`,
+                }}
+              />
+            )}
 
-          {slots.map((slot) => (
-            <PalletSlot
-              key={slot.id}
-              slot={slot}
-              isAdminMode={isAdminMode}
-              isSelected={selectedSlot?.id === slot.id}
-              matchesSearch={query !== "" && (matchesQuery(slot) || (storedByShelf.get(slot.id) ?? []).some(matchesQuery))}
-              scale={canvasScale}
-              storedCount={storedByShelf.get(slot.id)?.length ?? 0}
-              isExpanded={slot.id === expandedShelfId}
-              onSelect={(slot) => {
-                if (suppressItemClickRef.current === slot.id) return;
-                onSelect(slot);
-              }}
-              onPalletDrop={onPalletDrop}
-              onItemDragStart={(dragged) => {
-                setDraggedSlot(dragged);
-                setDropPreview(null);
-                setRotationQuarterTurns(0);
-                lastDragPositionRef.current = null;
-              }}
-              onItemDragEnd={() => {
-                pointerDragRef.current = null;
-                setDraggedSlot(null);
-                setDropPreview(null);
-                setRotationQuarterTurns(0);
-                lastDragPositionRef.current = null;
-              }}
-              onItemPointerDown={handleItemPointerDown}
-              onItemPointerMove={handleItemPointerMove}
-              onItemPointerUp={handleItemPointerUp}
-            />
-          ))}
+            {slots.map((slot) => (
+              <PalletSlot
+                key={slot.id}
+                slot={slot}
+                isAdminMode={isAdminMode}
+                isSelected={selectedSlot?.id === slot.id}
+                matchesSearch={query !== "" && (matchesQuery(slot) || (storedByShelf.get(slot.id) ?? []).some(matchesQuery))}
+                scale={canvasScale}
+                storedCount={storedByShelf.get(slot.id)?.length ?? 0}
+                isExpanded={slot.id === expandedShelfId}
+                onSelect={(slot) => {
+                  if (suppressItemClickRef.current === slot.id) return;
+                  onSelect(slot);
+                }}
+                onPalletDrop={onPalletDrop}
+                onItemDragStart={(dragged) => {
+                  setDraggedSlot(dragged);
+                  setDropPreview(null);
+                  setRotationQuarterTurns(0);
+                  lastDragPositionRef.current = null;
+                }}
+                onItemDragEnd={() => {
+                  pointerDragRef.current = null;
+                  setDraggedSlot(null);
+                  setDropPreview(null);
+                  setRotationQuarterTurns(0);
+                  lastDragPositionRef.current = null;
+                }}
+                onItemPointerDown={handleItemPointerDown}
+                onItemPointerMove={handleItemPointerMove}
+                onItemPointerUp={handleItemPointerUp}
+              />
+            ))}
 
-          {expandedShelf && (
-            <ShelfView
-              key={expandedShelf.id}
-              shelf={expandedShelf}
-              contents={storedByShelf.get(expandedShelf.id) ?? []}
-              selectedId={selectedSlot?.id ?? null}
-              query={query}
-              isAdminMode={isAdminMode}
-              isPlacingItem={isPlacingItem}
-              selectedShelfPlacement={selectedShelfPlacement}
-              scale={canvasScale}
-              canvasWidth={gridSize.columns * cellWidth}
-              canvasHeight={gridSize.rows * cellHeight}
-              onClose={onCloseShelf}
-              onSelect={onSelect}
-              onDropPallet={(sourceId, level, column, row) => onShelfDrop(sourceId, expandedShelf.id, level, column, row)}
-              onSelectShelfSlot={onSelectShelfSlot}
-              onDragEnter={() => setDropPreview(null)}
-            />
+            {expandedShelf && (
+              <ShelfView
+                key={expandedShelf.id}
+                shelf={expandedShelf}
+                contents={storedByShelf.get(expandedShelf.id) ?? []}
+                selectedId={selectedSlot?.id ?? null}
+                query={query}
+                isAdminMode={isAdminMode}
+                isPlacingItem={isPlacingItem}
+                selectedShelfPlacement={selectedShelfPlacement}
+                scale={canvasScale}
+                canvasWidth={gridSize.columns * cellWidth}
+                canvasHeight={gridSize.rows * cellHeight}
+                onClose={onCloseShelf}
+                onSelect={onSelect}
+                onDropPallet={(sourceId, level, column, row) => onShelfDrop(sourceId, expandedShelf.id, level, column, row)}
+                onSelectShelfSlot={onSelectShelfSlot}
+                onDragEnter={() => setDropPreview(null)}
+              />
+            )}
+          </div>
+          {nextBay && (
+            <div className={`${styles.flowIndicator} ${styles.flowIndicatorDown}`} data-no-pan aria-label={`Flow to ${nextBay}`}>
+              <BiSolidDownArrow aria-hidden="true" />
+              <span>{nextBay}</span>
+            </div>
           )}
         </div>
       </div>
