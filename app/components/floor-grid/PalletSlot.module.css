@@ -221,9 +221,13 @@
 }
 
 .other {
-  border-color: #d1d5db;
-  border-style: dotted;
+  border-width: 3px;
+  border-color: #f9fafb;
+  border-style: solid;
   border-radius: 0.75rem;
   background: #6b7280;
+  box-shadow:
+    0 0 0 2px #111827,
+    0 0 12px rgb(249 250 251 / 0.45);
   color: #fff;
 }

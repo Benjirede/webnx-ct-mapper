@@ -15,7 +15,7 @@ export default function FloorGrid() {
   const [isInspectorOpen, setIsInspectorOpen] = useState(true);
 
   return (
-    <div className="w-full min-h-screen flex flex-col bg-gray-900 p-4 text-white sm:p-6">
+    <div className="w-full flex flex-col bg-gray-900 p-4 text-white sm:p-6">
       <FloorHeader />
 
       <div

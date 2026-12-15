@@ -940,7 +940,7 @@ export default function FloorCanvas({
         >
           {previousBay && (
             <div className={`${styles.flowIndicator} ${styles.flowIndicatorUp}`} data-no-pan aria-label={`Flow from ${previousBay}`}>
-              <BiSolidDownArrow aria-hidden="true" />
+              <BiSolidUpArrow aria-hidden="true" />
               <span>{previousBay}</span>
             </div>
           )}
@@ -1059,7 +1059,7 @@ export default function FloorCanvas({
           </div>
           {nextBay && (
             <div className={`${styles.flowIndicator} ${styles.flowIndicatorDown}`} data-no-pan aria-label={`Flow to ${nextBay}`}>
-              <BiSolidUpArrow aria-hidden="true" />
+              <BiSolidDownArrow aria-hidden="true" />
               <span>{nextBay}</span>
             </div>
           )}
