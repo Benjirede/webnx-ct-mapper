@@ -35,12 +35,15 @@ interface Props {
   onSelect: (slot: PhysicalPallet) => void;
   onDropPallet: (sourceId: string, level: number, column: number, row: number) => void;
   onSelectShelfSlot: (level: number, column: number, row: number) => void;
+  onPalletDragStart: (pallet: PhysicalPallet) => void;
+  onPalletDragEnd: () => void;
   onDragEnter: () => void;
 }
 
 export default function ShelfView({
   shelf, contents, selectedId, query, isAdminMode, isPlacingItem, selectedShelfPlacement,
-  scale, canvasWidth, canvasHeight, onClose, onSelect, onDropPallet, onSelectShelfSlot, onDragEnter,
+  scale, canvasWidth, canvasHeight, onClose, onSelect, onDropPallet, onSelectShelfSlot,
+  onPalletDragStart, onPalletDragEnd, onDragEnter,
 }: Props) {
   const levelCount = Math.max(1, getLevelCount(shelf));
   const [level, setLevel] = useState(1);
@@ -145,6 +148,8 @@ export default function ShelfView({
   const hint =
     isAdminMode && isPlacingItem
       ? "Select an open slot to create a pallet directly in this shelf."
+      : !isAdminMode
+      ? "Enable Edit layout to store pallets or move them between shelves."
       : contents.length === 0
       ? "Drag an occupied pallet from the floor into an open slot."
       : "Drag pallets between slots, or drop them on open floor to take them out.";
@@ -155,7 +160,10 @@ export default function ShelfView({
       data-no-pan
       onDragEnter={onDragEnter}
       onDragOver={(e) => e.stopPropagation()}
-      onDrop={(e) => e.stopPropagation()}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      }}
       role="region"
       aria-label={`${shelf.id} contents`}
       className="absolute z-50 cursor-default rounded-lg border border-emerald-500/60 bg-gray-900/95 p-3 shadow-2xl backdrop-blur-sm"
@@ -163,6 +171,7 @@ export default function ShelfView({
         left: currentPos.x,
         top: currentPos.y,
         width: panelWidth,
+        zIndex: isDragging ? 60 : undefined,
         transform: scale === 1 ? undefined : `scale(${scale})`,
         transformOrigin: "top left",
       }}
@@ -237,11 +246,11 @@ export default function ShelfView({
               <div
                 key={key}
                 onDragEnter={(e) => {
-                  if (!pallet) e.preventDefault();
+                  if (isAdminMode && !pallet) e.preventDefault();
                 }}
                 onDragOver={(e) => {
                   e.stopPropagation();
-                  if (pallet) return;
+                  if (!isAdminMode || pallet) return;
                   e.preventDefault();
                   setHoverCell(key);
                 }}
@@ -250,7 +259,7 @@ export default function ShelfView({
                   setHoverCell(null);
                   e.preventDefault();
                   e.stopPropagation();
-                  if (pallet) return;
+                  if (!isAdminMode || pallet) return;
                   const sourceId = e.dataTransfer.getData("text/source-id");
                   if (!sourceId) return;
                   onDropPallet(sourceId, activeLevel, column, row);
@@ -267,7 +276,9 @@ export default function ShelfView({
                     onDragStart={(e) => {
                       e.dataTransfer.setData("text/source-id", pallet.id);
                       e.dataTransfer.setData("text/drag-type", "move-payload");
+                      onPalletDragStart(pallet);
                     }}
+                    onDragEnd={onPalletDragEnd}
                     title={`${PALLET_STATUS_LABELS[palletStatus]}${pallet.projectId ? ` · ${pallet.projectId}` : ""}${pallet.notes ? ` · ${pallet.notes}` : ""}`}
                     aria-label={`${pallet.id}, ${PALLET_STATUS_LABELS[palletStatus]}${pallet.projectId ? `, ${pallet.projectId}` : ""}`}
                     className={`flex h-full w-full flex-col justify-between px-1.5 py-1 text-left shadow-lg transition-all ${

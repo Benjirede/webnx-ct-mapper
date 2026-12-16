@@ -5,6 +5,8 @@ import {
   BAY_IDS,
   MAX_SEARCH_QUERY_LENGTH,
   matchesSearchQuery,
+  getLevelCount,
+  hasLevels,
   PALLET_STATUS_GLYPHS,
   PALLET_STATUS_LABELS,
   PALLET_STATUSES,
@@ -12,6 +14,7 @@ import {
   type PalletStatus,
   type PhysicalPallet,
   type GridFootprint,
+  type ResizeCorner,
   type ShelfPlacement,
 } from "./types";
 import PalletSlot from "./PalletSlot";
@@ -23,7 +26,9 @@ import {
   findNearestOpenPosition,
   findNearestWallPosition,
   getBayGridSize,
+  getPositionForFootprint,
   getWallPositionForFootprint,
+  mapShelfContentsToFootprint,
   stopWallAtCollision,
   wallsOverlapCollinearly,
   type CanvasSize,
@@ -77,6 +82,23 @@ interface DropPreview {
   wallOrientation?: "horizontal" | "vertical";
 }
 
+interface ResizeDrag {
+  pointerId: number;
+  slotId: string;
+  corner: ResizeCorner;
+  startColumn: number;
+  startRow: number;
+  anchorColumn: number;
+  anchorRow: number;
+  column: number;
+  row: number;
+  widthCells: number;
+  heightCells: number;
+  isWall: boolean;
+  wallOrientation?: "horizontal" | "vertical";
+  isValid: boolean;
+}
+
 interface Props {
   fullscreenTargetRef: RefObject<HTMLDivElement | null>;
   slots: PhysicalPallet[];
@@ -100,7 +122,9 @@ interface Props {
     widthCells: number,
     heightCells: number,
     wallOrientation?: "horizontal" | "vertical",
+    rotationQuarterTurns?: number,
   ) => void;
+  onResizeItem: (sourceId: string, footprint: GridFootprint) => void;
   onCanvasSizeChange: (size: CanvasSize) => void;
   isPlacingItem: boolean;
   pendingFootprint: GridFootprint | null;
@@ -109,20 +133,20 @@ interface Props {
   onFootprintChange: (footprint: GridFootprint | null) => void;
   onFinishPlacement: () => void;
   shelfContents: PhysicalPallet[];
-  expandedShelfId: string | null;
-  onCloseShelf: () => void;
+  expandedShelfIds: string[];
+  onCloseShelf: (shelfId: string) => void;
   onShelfPalletDrop: (sourceId: string, xPct: number, yPct: number) => void;
   onShelfDrop: (sourceId: string, shelfId: string, level: number, column: number, row: number) => void;
   selectedShelfPlacement: ShelfPlacement | null;
-  onSelectShelfSlot: (level: number, column: number, row: number) => void;
+  onSelectShelfSlot: (shelfId: string, level: number, column: number, row: number) => void;
 }
 
 export default function FloorCanvas({
   fullscreenTargetRef, slots, selectedSlot, isAdminMode, onToggleAdmin, searchQuery, onSearchChange,
   searchMatchBayIds,
-  isInspectorOpen, onToggleInspector, activeBay, onBayChange, onSelect, onClearSelection, onPalletDrop, onZoneMove, onCanvasSizeChange,
+  isInspectorOpen, onToggleInspector, activeBay, onBayChange, onSelect, onClearSelection, onPalletDrop, onZoneMove, onResizeItem, onCanvasSizeChange,
   isPlacingItem, pendingFootprint, placementAvailable, isWallPlacement, onFootprintChange, onFinishPlacement,
-  shelfContents, expandedShelfId, onCloseShelf, onShelfDrop, onShelfPalletDrop,
+  shelfContents, expandedShelfIds, onCloseShelf, onShelfDrop, onShelfPalletDrop,
   selectedShelfPlacement, onSelectShelfSlot,
 }: Props) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -144,7 +168,7 @@ export default function FloorCanvas({
   const [fullscreenTransition, setFullscreenTransition] = useState<"entering" | "exiting" | null>(null);
   const [fullscreenError, setFullscreenError] = useState("");
   const [zoomLevel, setZoomLevel] = useState(100);
-  const [isGridVisible, setIsGridVisible] = useState(false);
+  const [isGridVisible, setIsGridVisible] = useState(true);
   const [draggedSlot, setDraggedSlot] = useState<PhysicalPallet | null>(null);
   const [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
   const [rotationQuarterTurns, setRotationQuarterTurns] = useState(0);
@@ -156,6 +180,7 @@ export default function FloorCanvas({
     startY: number;
     moved: boolean;
   } | null>(null);
+  const resizeDragRef = useRef<ResizeDrag | null>(null);
   const suppressItemClickRef = useRef<string | null>(null);
   const [isFloorLegendOpen, setIsFloorLegendOpen] = useState(true);
   const gridSize = getBayGridSize(activeBay);
@@ -396,7 +421,7 @@ export default function FloorCanvas({
             ? draggedItem.wallOrientation === "horizontal" ? "vertical" : "horizontal"
             : draggedItem.wallOrientation ?? (draggedItem.widthCells > draggedItem.heightCells ? "horizontal" : "vertical"))
         : undefined;
-      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells, wallOrientation);
+      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells, wallOrientation, rotationQuarterTurns);
     }
     else onShelfPalletDrop(sourceId, xPct, yPct);
     setRotationQuarterTurns(0);
@@ -422,7 +447,8 @@ export default function FloorCanvas({
       ? slots.find((slot) => slot.id === targetElement.dataset.floorSlotId)
       : undefined;
     if (
-      !isAdminMode && draggedSlot.itemType === "pallet" && draggedSlot.isOccupied &&
+      !isAdminMode && !draggedSlot.parentId &&
+      draggedSlot.itemType === "pallet" && draggedSlot.isOccupied &&
       targetSlot?.itemType === "pallet" && !targetSlot.isOccupied
     ) {
       setDropPreview({
@@ -436,7 +462,7 @@ export default function FloorCanvas({
     }
 
     const isZoneMove = isAdminMode && !draggedSlot.parentId;
-    const isShelfPallet = !isAdminMode && draggedSlot.itemType === "pallet" && Boolean(draggedSlot.parentId);
+    const isShelfPallet = draggedSlot.itemType === "pallet" && Boolean(draggedSlot.parentId);
     if (!isZoneMove && !isShelfPallet) {
       setDropPreview(null);
       return;
@@ -591,7 +617,7 @@ export default function FloorCanvas({
             ? draggedItem.wallOrientation === "horizontal" ? "vertical" : "horizontal"
             : draggedItem.wallOrientation ?? (draggedItem.widthCells > draggedItem.heightCells ? "horizontal" : "vertical"))
         : undefined;
-      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells, wallOrientation);
+      onZoneMove(sourceId, xPct, yPct, widthCells, heightCells, wallOrientation, rotationQuarterTurns);
     }
 
     pointerDragRef.current = null;
@@ -599,6 +625,174 @@ export default function FloorCanvas({
     setDropPreview(null);
     setRotationQuarterTurns(0);
     lastDragPositionRef.current = null;
+  };
+
+  const handleResizePointerDown = (
+    event: React.PointerEvent<HTMLButtonElement>,
+    slot: PhysicalPallet,
+    corner: ResizeCorner,
+  ) => {
+    if (!isAdminMode || event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const isWall = slot.itemType === "wall";
+    const wallOrientation = isWall
+      ? slot.wallOrientation ?? (slot.widthCells > slot.heightCells ? "horizontal" : "vertical")
+      : undefined;
+    const startColumn = Math.round(
+      slot.xPos / 100 * gridSize.columns -
+        (isWall && wallOrientation === "vertical" ? 0 : slot.widthCells / 2),
+    );
+    const startRow = Math.round(
+      slot.yPos / 100 * gridSize.rows -
+        (isWall && wallOrientation === "horizontal" ? 0 : slot.heightCells / 2),
+    );
+    resizeDragRef.current = {
+      pointerId: event.pointerId,
+      slotId: slot.id,
+      corner,
+      startColumn,
+      startRow,
+      anchorColumn: startColumn + slot.widthCells - 1,
+      anchorRow: startRow + slot.heightCells - 1,
+      column: startColumn,
+      row: startRow,
+      widthCells: slot.widthCells,
+      heightCells: slot.heightCells,
+      isWall,
+      wallOrientation,
+      isValid: true,
+    };
+  };
+
+  const handleResizePointerMove = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const resize = resizeDragRef.current;
+    const canvas = canvasRef.current;
+    if (!resize || resize.pointerId !== event.pointerId || !canvas) return;
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+
+    const column = Math.max(0, Math.min(
+      gridSize.columns - 1,
+      Math.floor((event.clientX - rect.left) / rect.width * gridSize.columns),
+    ));
+    const row = Math.max(0, Math.min(
+      gridSize.rows - 1,
+      Math.floor((event.clientY - rect.top) / rect.height * gridSize.rows),
+    ));
+    const fromWest = resize.corner === "nw" || resize.corner === "sw";
+    const fromNorth = resize.corner === "nw" || resize.corner === "ne";
+    let footprintColumn = resize.startColumn;
+    let footprintRow = resize.startRow;
+    let widthCells = resize.widthCells;
+    let heightCells = resize.heightCells;
+
+    if (!resize.isWall || resize.wallOrientation === "horizontal") {
+      const left = fromWest
+        ? Math.min(resize.anchorColumn, column)
+        : resize.startColumn;
+      const right = fromWest
+        ? resize.anchorColumn
+        : Math.max(resize.startColumn, column);
+      footprintColumn = left;
+      widthCells = right - left + 1;
+    }
+    if (!resize.isWall || resize.wallOrientation === "vertical") {
+      const top = fromNorth
+        ? Math.min(resize.anchorRow, row)
+        : resize.startRow;
+      const bottom = fromNorth
+        ? resize.anchorRow
+        : Math.max(resize.startRow, row);
+      footprintRow = top;
+      heightCells = bottom - top + 1;
+    }
+
+    widthCells = Math.min(widthCells, gridSize.columns - footprintColumn);
+    heightCells = Math.min(heightCells, gridSize.rows - footprintRow);
+    const footprint = {
+      column: footprintColumn,
+      row: footprintRow,
+      widthCells,
+      heightCells,
+      wallOrientation: resize.wallOrientation,
+    };
+    const slot = slots.find((item) => item.id === resize.slotId);
+    const position = slot
+      ? resize.isWall
+        ? getWallPositionForFootprint(activeBay, footprint)
+        : getPositionForFootprint(slots, activeBay, footprint, slot.id)
+      : null;
+    const wallOverlaps = resize.isWall && position
+      ? slots.some((other) =>
+          other.itemType === "wall" &&
+          other.id !== resize.slotId &&
+          wallsOverlapCollinearly(
+            { ...position, widthCells, heightCells, wallOrientation: resize.wallOrientation },
+            other,
+            activeBay,
+          )
+        )
+      : false;
+    let shelfContentsFit = true;
+    if (slot && hasLevels(slot.itemType)) {
+      const contents = shelfContents.filter((pallet) => pallet.parentId === slot.id);
+      shelfContentsFit =
+        contents.length <= widthCells * heightCells * getLevelCount(slot) &&
+        mapShelfContentsToFootprint(
+          contents,
+          slot.widthCells,
+          slot.heightCells,
+          widthCells,
+          heightCells,
+        ) !== null;
+    }
+
+    resize.column = footprintColumn;
+    resize.row = footprintRow;
+    resize.widthCells = widthCells;
+    resize.heightCells = heightCells;
+    resize.isValid = Boolean(position) && shelfContentsFit && !wallOverlaps;
+    const fallbackX = resize.isWall && resize.wallOrientation === "vertical"
+      ? footprintColumn / gridSize.columns * 100
+      : (footprintColumn + widthCells / 2) / gridSize.columns * 100;
+    const fallbackY = resize.isWall && resize.wallOrientation === "horizontal"
+      ? footprintRow / gridSize.rows * 100
+      : (footprintRow + heightCells / 2) / gridSize.rows * 100;
+    const xPct = position?.xPos ?? fallbackX;
+    const yPct = position?.yPos ?? fallbackY;
+    setDropPreview({
+      xPct,
+      yPct,
+      widthCells,
+      heightCells,
+      isValid: resize.isValid,
+      isWall: resize.isWall,
+      wallOrientation: resize.wallOrientation,
+    });
+  };
+
+  const finishResize = (event: React.PointerEvent<HTMLButtonElement>, apply: boolean) => {
+    const resize = resizeDragRef.current;
+    if (!resize || resize.pointerId !== event.pointerId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const slot = slots.find((item) => item.id === resize.slotId);
+    const sizeChanged = slot &&
+      (slot.widthCells !== resize.widthCells || slot.heightCells !== resize.heightCells);
+    if (apply && sizeChanged && resize.isValid) {
+      onResizeItem(resize.slotId, {
+        column: resize.column,
+        row: resize.row,
+        widthCells: resize.widthCells,
+        heightCells: resize.heightCells,
+        wallOrientation: resize.wallOrientation,
+      });
+    }
+    resizeDragRef.current = null;
+    setDropPreview(null);
   };
 
   const handleCanvasDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
@@ -745,7 +939,9 @@ export default function FloorCanvas({
   };
 
   const query = searchQuery.trim().toLowerCase();
-  const expandedShelf = expandedShelfId ? slots.find((slot) => slot.id === expandedShelfId) : undefined;
+  const expandedShelves = expandedShelfIds
+    .map((shelfId) => slots.find((slot) => slot.id === shelfId))
+    .filter((shelf): shelf is PhysicalPallet => Boolean(shelf));
   const storedByShelf = new Map<string, PhysicalPallet[]>();
   for (const pallet of shelfContents) {
     if (!pallet.parentId) continue;
@@ -1011,7 +1207,7 @@ export default function FloorCanvas({
                 matchesSearch={query !== "" && (matchesQuery(slot) || (storedByShelf.get(slot.id) ?? []).some(matchesQuery))}
                 scale={canvasScale}
                 storedCount={storedByShelf.get(slot.id)?.length ?? 0}
-                isExpanded={slot.id === expandedShelfId}
+                isExpanded={expandedShelfIds.includes(slot.id)}
                 onSelect={(slot) => {
                   if (suppressItemClickRef.current === slot.id) return;
                   onSelect(slot);
@@ -1033,14 +1229,18 @@ export default function FloorCanvas({
                 onItemPointerDown={handleItemPointerDown}
                 onItemPointerMove={handleItemPointerMove}
                 onItemPointerUp={handleItemPointerUp}
+                onResizePointerDown={handleResizePointerDown}
+                onResizePointerMove={handleResizePointerMove}
+                onResizePointerUp={(event) => finishResize(event, true)}
+                onResizePointerCancel={(event) => finishResize(event, false)}
               />
             ))}
 
-            {expandedShelf && (
+            {expandedShelves.map((shelf) => (
               <ShelfView
-                key={expandedShelf.id}
-                shelf={expandedShelf}
-                contents={storedByShelf.get(expandedShelf.id) ?? []}
+                key={shelf.id}
+                shelf={shelf}
+                contents={storedByShelf.get(shelf.id) ?? []}
                 selectedId={selectedSlot?.id ?? null}
                 query={query}
                 isAdminMode={isAdminMode}
@@ -1049,13 +1249,21 @@ export default function FloorCanvas({
                 scale={canvasScale}
                 canvasWidth={gridSize.columns * cellWidth}
                 canvasHeight={gridSize.rows * cellHeight}
-                onClose={onCloseShelf}
+                onClose={() => onCloseShelf(shelf.id)}
                 onSelect={onSelect}
-                onDropPallet={(sourceId, level, column, row) => onShelfDrop(sourceId, expandedShelf.id, level, column, row)}
-                onSelectShelfSlot={onSelectShelfSlot}
+                onDropPallet={(sourceId, level, column, row) => onShelfDrop(sourceId, shelf.id, level, column, row)}
+                onSelectShelfSlot={(level, column, row) => onSelectShelfSlot(shelf.id, level, column, row)}
+                onPalletDragStart={(pallet) => {
+                  setDraggedSlot(pallet);
+                  setDropPreview(null);
+                }}
+                onPalletDragEnd={() => {
+                  setDraggedSlot(null);
+                  setDropPreview(null);
+                }}
                 onDragEnter={() => setDropPreview(null)}
               />
-            )}
+            ))}
           </div>
           {nextBay && (
             <div className={`${styles.flowIndicator} ${styles.flowIndicatorDown}`} data-no-pan aria-label={`Flow to ${nextBay}`}>

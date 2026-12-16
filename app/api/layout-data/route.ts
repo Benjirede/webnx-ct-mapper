@@ -4,7 +4,11 @@ import { cookies } from "next/headers";
 import { verifySession } from "@/app/lib/auth";
 import { NextResponse } from "next/server";
 import db from "@/app/lib/db";
-import { getBayGridSize } from "@/app/components/floor-grid/layoutPositions";
+import {
+  getBayGridSize,
+  mapShelfContentsToFootprint,
+  type ShelfCellPosition,
+} from "@/app/components/floor-grid/layoutPositions";
 import {
   DEFAULT_LEVEL,
   LEVEL_OPTIONS,
@@ -517,9 +521,17 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: "Walls cannot overlap another wall" }, { status: 409 });
       }
     }
-    if (body.action === "redraw" && oldRow.item_type !== "wall") {
-      if (oldRow.item_type === "pallet" || oldRow.parent_id) {
+    if (
+      (body.action === "redraw" ||
+        body.action === "resize_item" ||
+        body.action === "reshape_shelf") &&
+      oldRow.item_type !== "wall"
+    ) {
+      if (oldRow.parent_id || (body.action === "redraw" && oldRow.item_type === "pallet")) {
         return NextResponse.json({ error: "Only floor objects can be redrawn" }, { status: 400 });
+      }
+      if (body.action === "reshape_shelf" && !hasLevels(oldRow.item_type)) {
+        return NextResponse.json({ error: "Only shelves can be reshaped this way" }, { status: 400 });
       }
       if (!isPercent(body.xPos) || !isPercent(body.yPos)) {
         return NextResponse.json({ error: "A floor position is required to redraw an item" }, { status: 400 });
@@ -560,6 +572,42 @@ export async function POST(request: Request) {
           }, { status: 400 });
         }
       }
+    }
+    if (
+      body.action === "reshape_shelf" &&
+      (!Number.isInteger(body.rotationQuarterTurns) ||
+        body.rotationQuarterTurns < 0 ||
+        body.rotationQuarterTurns > 3)
+    ) {
+      return NextResponse.json({ error: "Invalid shelf rotation" }, { status: 400 });
+    }
+    let shelfChildUpdates: Array<ShelfCellPosition & { version: number }> = [];
+    if (
+      hasLevels(oldRow.item_type) &&
+      (body.action === "redraw" ||
+        body.action === "resize_item" ||
+        body.action === "reshape_shelf")
+    ) {
+      const children = db.prepare(
+        "SELECT id, level, cell_column AS cellColumn, cell_row AS cellRow, version FROM pallet_slots WHERE parent_id = ? ORDER BY level, cell_row, cell_column, id"
+      ).all(targetId) as Array<ShelfCellPosition & { version: number }>;
+      const mappedChildren = mapShelfContentsToFootprint(
+        children,
+        oldRow.width_cells ?? 1,
+        oldRow.height_cells ?? 1,
+        updatedWidthCells,
+        updatedHeightCells,
+        body.action === "reshape_shelf" ? body.rotationQuarterTurns : 0,
+      );
+      if (!mappedChildren) {
+        return NextResponse.json({
+          error: "The new shelf footprint cannot fit its stored pallets",
+        }, { status: 400 });
+      }
+      shelfChildUpdates = mappedChildren.map((child) => ({
+        ...child,
+        version: (children.find((current) => current.id === child.id)?.version ?? 0) + 1,
+      }));
     }
     const positionX = isPercent(body.xPos) ? body.xPos : oldRow.x_pos;
     const positionY = isPercent(body.yPos) ? body.yPos : oldRow.y_pos;
@@ -656,6 +704,11 @@ export async function POST(request: Request) {
 
       db.prepare('UPDATE pallet_slots SET bay_id = ?, is_occupied = ?, project_id = ?, notes = ?, status = ?, occupied_since = ?, x_pos = ?, y_pos = ?, width_cells = ?, height_cells = ?, wall_orientation = ?, parent_id = ?, level = ?, cell_column = ?, cell_row = ?, version = version + 1, updated_at = ? WHERE id = ?')
         .run(updatedBayId, updatedOccupied, updatedProjectId, updatedNotes, updatedStatus, occupiedSinceTimestamp, xPos, yPos, updatedWidthCells, updatedHeightCells, updatedWallOrientation, parentId, shelfLevel, cellColumn, cellRow, systemTime, targetId);
+      for (const child of shelfChildUpdates) {
+        db.prepare(
+          "UPDATE pallet_slots SET cell_column = ?, cell_row = ?, version = version + 1, updated_at = ? WHERE id = ? AND parent_id = ?"
+        ).run(child.cellColumn, child.cellRow, systemTime, child.id, targetId);
+      }
       if (isMovingBay && !oldRow.parent_id) {
         db.prepare('UPDATE pallet_slots SET bay_id = ?, version = version + 1, updated_at = ? WHERE parent_id = ?')
           .run(updatedBayId, systemTime, targetId);
@@ -663,6 +716,8 @@ export async function POST(request: Request) {
 
       let computedAction = body.action === "redraw"
         ? "REDRAWN"
+        : body.action === "reshape_shelf" ? "SHELF_LAYOUT_CHANGED"
+        : body.action === "resize_item" ? "RESIZED"
         : isMovingBay ? "MOVED_BETWEEN_BAYS" : "UPDATED_DETAILS";
       if (!oldRow.parent_id && parentId) computedAction = "STORED_ON_SHELF";
       else if (oldRow.parent_id && !parentId) computedAction = "REMOVED_FROM_SHELF";
@@ -680,13 +735,17 @@ export async function POST(request: Request) {
           systemTime
         );
 
-      return { status: 200 };
+      return { status: 200, children: shelfChildUpdates };
     })();
 
     if (updateResult.status !== 200) {
       return NextResponse.json({ error: updateResult.error }, { status: updateResult.status });
     }
-    return NextResponse.json({ success: true, version: oldRow.version + 1 });
+    return NextResponse.json({
+      success: true,
+      version: oldRow.version + 1,
+      ...(updateResult.children ? { children: updateResult.children } : {}),
+    });
   } catch (error) {
     return NextResponse.json({ error: "Transactional critical interface error" }, { status: 500 });
   }

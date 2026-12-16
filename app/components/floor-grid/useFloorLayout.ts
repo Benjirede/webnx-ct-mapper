@@ -18,6 +18,7 @@ import {
   findNearestWallPosition,
   getPositionForFootprint,
   getWallPositionForFootprint,
+  mapShelfContentsToFootprint,
   wallsOverlapCollinearly,
   type CanvasSize,
 } from "./layoutPositions";
@@ -35,7 +36,7 @@ export function useFloorLayout() {
   const [pendingShelfPlacement, setPendingShelfPlacement] = useState<ShelfPlacement | null>(null);
   const [redrawingItemId, setRedrawingItemId] = useState<string | null>(null);
   const [placementItemType, setPlacementItemType] = useState<FloorItemType | null>(null);
-  const [expandedShelfId, setExpandedShelfId] = useState<string | null>(null);
+  const [expandedShelfIds, setExpandedShelfIds] = useState<string[]>([]);
 
   const bayItems = slots.filter((slot) => slot.bayId === activeBay);
   // Things drawn on the floor (pallet slots, shelves, desks...). Pallets stored on a shelf are excluded.
@@ -58,7 +59,15 @@ export function useFloorLayout() {
   const redrawCapacityAvailable = pendingFootprint && redrawingTarget
     ? pendingFootprint.widthCells *
         pendingFootprint.heightCells *
-        getLevelCount(redrawingTarget) >= countStored(redrawingTarget.id)
+        getLevelCount(redrawingTarget) >= countStored(redrawingTarget.id) &&
+      (!hasLevels(redrawingTarget.itemType) ||
+        mapShelfContentsToFootprint(
+          slots.filter((slot) => slot.parentId === redrawingTarget.id),
+          redrawingTarget.widthCells,
+          redrawingTarget.heightCells,
+          pendingFootprint.widthCells,
+          pendingFootprint.heightCells,
+        ) !== null)
     : true;
   const placementAvailable = pendingFootprint
     ? Boolean(
@@ -94,6 +103,36 @@ export function useFloorLayout() {
     setSelectedSlot((prev) => (prev?.id === id ? { ...prev, version } : prev));
   };
 
+  const applyShelfChildUpdates = (
+    shelfId: string,
+    children: Array<{
+      id: string;
+      level: number;
+      cellColumn: number;
+      cellRow: number;
+      version: number;
+    }>,
+    bayId?: BayId,
+  ) => {
+    const updatesById = new Map(children.map((child) => [child.id, child]));
+    const updateChild = (slot: PhysicalPallet): PhysicalPallet => {
+      if (slot.parentId !== shelfId) return slot;
+      const update = updatesById.get(slot.id);
+      return {
+        ...slot,
+        ...(update ? {
+          level: update.level,
+          cellColumn: update.cellColumn,
+          cellRow: update.cellRow,
+          version: update.version,
+        } : {}),
+        ...(bayId ? { bayId } : {}),
+      };
+    };
+    setSlots((prev) => prev.map(updateChild));
+    setSelectedSlot((prev) => prev ? updateChild(prev) : prev);
+  };
+
   const selectBay = (bay: BayId) => {
     setActiveBay(bay);
     setSelectedSlot(null);
@@ -102,7 +141,7 @@ export function useFloorLayout() {
     setRedrawingItemId(null);
     setPlacementItemType(null);
     setIsPlacingItem(false);
-    setExpandedShelfId(null);
+    setExpandedShelfIds([]);
   };
 
   useEffect(() => {
@@ -119,7 +158,7 @@ export function useFloorLayout() {
     setRedrawingItemId(null);
     setPlacementItemType(null);
     setIsPlacingItem(false);
-    setExpandedShelfId(null);
+    setExpandedShelfIds([]);
   };
 
   /** Selecting a shelf/rack also opens (or closes) its contents view. */
@@ -132,7 +171,9 @@ export function useFloorLayout() {
     setSelectedSlot(slot);
     if (hasLevels(slot.itemType)) {
       setPendingShelfPlacement(null);
-      setExpandedShelfId((prev) => (prev === slot.id ? null : slot.id));
+      setExpandedShelfIds((prev) =>
+        prev.includes(slot.id) ? prev.filter((id) => id !== slot.id) : [...prev, slot.id]
+      );
     }
   };
 
@@ -143,9 +184,11 @@ export function useFloorLayout() {
     setIsPlacingItem(false);
   };
 
-  const closeShelf = () => {
-    setExpandedShelfId(null);
-    setPendingShelfPlacement(null);
+  const closeShelf = (shelfId: string) => {
+    setExpandedShelfIds((prev) => prev.filter((id) => id !== shelfId));
+    setPendingShelfPlacement((placement) =>
+      placement?.shelfId === shelfId ? null : placement
+    );
   };
 
   const startRedraw = () => {
@@ -154,7 +197,7 @@ export function useFloorLayout() {
     setPendingShelfPlacement(null);
     setRedrawingItemId(selectedSlot.id);
     setPlacementItemType(selectedSlot.itemType);
-    setExpandedShelfId(null);
+    setExpandedShelfIds([]);
     setIsPlacingItem(true);
   };
 
@@ -186,7 +229,10 @@ export function useFloorLayout() {
       action: "redraw",
     };
     try {
-      const result = await postSlot(updated);
+      const isShelf = hasLevels(target.itemType);
+      const result = await postSlot(isShelf
+        ? { ...updated, action: "reshape_shelf", rotationQuarterTurns: 0 }
+        : updated);
       if (!result.ok) {
         alert(`Unable to redraw item: ${result.error}`);
         return false;
@@ -195,6 +241,9 @@ export function useFloorLayout() {
       const { action: _action, ...savedItem } = saved;
       setSlots((prev) => prev.map((slot) => (slot.id === redrawingItemId ? savedItem : slot)));
       setSelectedSlot((prev) => (prev?.id === redrawingItemId ? savedItem : prev));
+      if (isShelf && result.children) {
+        applyShelfChildUpdates(redrawingItemId, result.children);
+      }
       setRedrawingItemId(null);
       setPlacementItemType(null);
       setPendingFootprint(null);
@@ -206,9 +255,84 @@ export function useFloorLayout() {
     }
   };
 
-  const selectShelfSlot = (level: number, column: number, row: number) => {
-    if (!isPlacingItem || !expandedShelfId) return;
-    const shelf = activeShelves.find((slot) => slot.id === expandedShelfId);
+  const resizeItem = async (itemId: string, footprint: GridFootprint) => {
+    const target = slots.find((slot) => slot.id === itemId);
+    if (!target || target.parentId) return;
+    const isWall = target.itemType === "wall";
+    const wallOrientation = isWall
+      ? footprint.wallOrientation ?? target.wallOrientation ??
+        (target.widthCells > target.heightCells ? "horizontal" : "vertical")
+      : target.wallOrientation;
+    const resizeFootprint = { ...footprint, wallOrientation };
+    const position = isWall
+      ? getWallPositionForFootprint(activeBay, resizeFootprint)
+      : getPositionForFootprint(activeSlots, activeBay, resizeFootprint, itemId);
+    if (!position) {
+      alert("That size is out of bounds or overlaps another item.");
+      return;
+    }
+    if (
+      isWall &&
+      slots.some((slot) =>
+        slot.itemType === "wall" &&
+        slot.id !== itemId &&
+        wallsOverlapCollinearly(
+          { ...position, ...resizeFootprint },
+          slot,
+          activeBay,
+        )
+      )
+    ) {
+      alert("Walls cannot overlap another wall.");
+      return;
+    }
+
+    const isShelf = hasLevels(target.itemType);
+    if (isShelf) {
+      const contents = slots.filter((slot) => slot.parentId === itemId);
+      if (
+        contents.length > footprint.widthCells * footprint.heightCells * getLevelCount(target) ||
+        !mapShelfContentsToFootprint(
+          contents,
+          target.widthCells,
+          target.heightCells,
+          footprint.widthCells,
+          footprint.heightCells,
+        )
+      ) {
+        alert("That size cannot fit the pallets currently stored on this shelf.");
+        return;
+      }
+    }
+
+    const updated = {
+      ...target,
+      widthCells: footprint.widthCells,
+      heightCells: footprint.heightCells,
+      ...(isWall ? { wallOrientation } : {}),
+      ...position,
+    };
+    try {
+      const result = await postSlot(isShelf
+        ? { ...updated, action: "reshape_shelf", rotationQuarterTurns: 0 }
+        : { ...updated, action: "resize_item" });
+      if (!result.ok) {
+        alert(`Unable to resize item: ${result.error}`);
+        return;
+      }
+
+      const saved = result.version === undefined ? updated : { ...updated, version: result.version };
+      setSlots((prev) => prev.map((slot) => (slot.id === itemId ? saved : slot)));
+      setSelectedSlot((prev) => (prev?.id === itemId ? saved : prev));
+      if (isShelf && result.children) applyShelfChildUpdates(itemId, result.children);
+    } catch (error) {
+      alert(`Unable to resize item: ${error instanceof Error ? error.message : "Network error"}`);
+    }
+  };
+
+  const selectShelfSlot = (shelfId: string, level: number, column: number, row: number) => {
+    if (!isPlacingItem) return;
+    const shelf = activeShelves.find((slot) => slot.id === shelfId);
     if (!shelf) return;
     if (
       level < 1 || level > getLevelCount(shelf) ||
@@ -236,7 +360,7 @@ export function useFloorLayout() {
 
       setSlots((prev) => prev.filter((slot) => slot.id !== itemId));
       setSelectedSlot((prev) => (prev?.id === itemId ? null : prev));
-      setExpandedShelfId((prev) => (prev === itemId ? null : prev));
+      setExpandedShelfIds((prev) => prev.filter((id) => id !== itemId));
       return result;
     } catch (error) {
       return {
@@ -298,7 +422,7 @@ export function useFloorLayout() {
       })
     );
     setSelectedSlot(renamed);
-    setExpandedShelfId((prev) => (prev === oldId ? targetNewName : prev));
+    setExpandedShelfIds((prev) => prev.map((id) => (id === oldId ? targetNewName : id)));
 
     await postSlot({ ...renamed, action: "rename", oldId });
   };
@@ -436,6 +560,7 @@ export function useFloorLayout() {
     widthCells: number,
     heightCells: number,
     wallOrientation?: "horizontal" | "vertical",
+    rotationQuarterTurns = 0,
   ) => {
     const target = slots.find((s) => s.id === sourceId);
     if (!target || target.parentId) return;
@@ -449,7 +574,7 @@ export function useFloorLayout() {
     }
     if (hasLevels(target.itemType)) {
       setSelectedSlot(null);
-      setExpandedShelfId(null);
+      setExpandedShelfIds([]);
     }
 
     const position = target.itemType === "wall"
@@ -497,24 +622,23 @@ export function useFloorLayout() {
       ...position,
     };
     try {
-      const result = await postSlot(updated);
+      const result = await postSlot(hasLevels(target.itemType)
+        ? { ...updated, action: "reshape_shelf", rotationQuarterTurns }
+        : updated);
       if (!result.ok) {
         alert(`Unable to move item: ${result.error}`);
         return;
       }
 
       const saved = result.version === undefined ? updated : { ...updated, version: result.version };
-      setSlots((prev) => prev.map((slot) => {
-        if (slot.id === sourceId) return saved;
-        if (target.bayId !== activeBay && slot.parentId === sourceId) {
-          return {
-            ...slot,
-            bayId: activeBay,
-            ...(slot.version === undefined ? {} : { version: slot.version + 1 }),
-          };
-        }
-        return slot;
-      }));
+      setSlots((prev) => prev.map((slot) => slot.id === sourceId ? saved : slot));
+      if (hasLevels(target.itemType) && result.children) {
+        applyShelfChildUpdates(
+          sourceId,
+          result.children,
+          target.bayId !== activeBay ? activeBay : undefined,
+        );
+      }
       if (!hasLevels(target.itemType)) {
         setSelectedSlot((prev) => prev?.id === sourceId ? saved : prev);
       }
@@ -611,12 +735,15 @@ export function useFloorLayout() {
    * The pallet itself moves: once it has a parentId it is no longer part of the floor grid.
    */
   const moveToShelf = async (sourceId: string, shelfId: string, level: number, column: number, row: number) => {
-    const shelf = slots.find((s) => s.id === shelfId);
-    const source = slots.find((s) => s.id === sourceId);
     const reject = (reason: string) => {
+      const shelf = slots.find((s) => s.id === shelfId);
+      const source = slots.find((s) => s.id === sourceId);
       console.warn("moveToShelf rejected:", reason, { sourceId, shelfId, level, column, row, shelf, source });
       alert(`Can't store that pallet: ${reason}`);
     };
+    if (!isAdminMode) return reject("switch to Edit layout mode first.");
+    const shelf = slots.find((s) => s.id === shelfId);
+    const source = slots.find((s) => s.id === sourceId);
     if (!shelf) return reject(`shelf "${shelfId}" was not found.`);
     if (!source) return reject(`dragged item "${sourceId}" was not found.`);
     if (!hasLevels(shelf.itemType)) return reject(`${shelfId} is not a shelf or rack.`);
@@ -709,7 +836,7 @@ export function useFloorLayout() {
     activeSlots,
     shelfContents,
     searchMatchBayIds,
-    expandedShelfId,
+    expandedShelfIds,
     searchQuery,
     isPlacingItem,
     pendingFootprint,
@@ -739,6 +866,7 @@ export function useFloorLayout() {
     startRedraw,
     cancelRedraw,
     applyRedraw,
+    resizeItem,
     selectShelfSlot,
     selectSlot,
     clearSelection,

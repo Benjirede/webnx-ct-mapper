@@ -29,6 +29,92 @@ export interface CanvasSize {
   height: number;
 }
 
+export interface ShelfCellPosition {
+  id: string;
+  level: number;
+  cellColumn: number;
+  cellRow: number;
+}
+
+export function mapShelfContentsToFootprint(
+  contents: readonly Pick<PhysicalPallet, "id" | "level" | "cellColumn" | "cellRow">[],
+  oldWidth: number,
+  oldHeight: number,
+  newWidth: number,
+  newHeight: number,
+  quarterTurns = 0,
+): ShelfCellPosition[] | null {
+  if (
+    ![oldWidth, oldHeight, newWidth, newHeight].every(Number.isInteger) ||
+    oldWidth < 1 || oldHeight < 1 || newWidth < 1 || newHeight < 1
+  ) return null;
+
+  const turns = ((quarterTurns % 4) + 4) % 4;
+  const occupiedByLevel = new Map<number, Set<string>>();
+  const positions: ShelfCellPosition[] = [];
+
+  const orderedContents = [...contents].sort((a, b) =>
+    (a.level ?? 1) - (b.level ?? 1) ||
+    (a.cellRow ?? 0) - (b.cellRow ?? 0) ||
+    (a.cellColumn ?? 0) - (b.cellColumn ?? 0) ||
+    a.id.localeCompare(b.id)
+  );
+
+  for (const pallet of orderedContents) {
+    const oldColumn = pallet.cellColumn;
+    const oldRow = pallet.cellRow;
+    if (
+      typeof oldColumn !== "number" || typeof oldRow !== "number" ||
+      !Number.isInteger(oldColumn) || !Number.isInteger(oldRow) ||
+      oldColumn < 0 || oldColumn >= oldWidth ||
+      oldRow < 0 || oldRow >= oldHeight
+    ) return null;
+
+    let column = oldColumn;
+    let row = oldRow;
+    if (turns === 1) {
+      column = oldHeight - 1 - oldRow;
+      row = oldColumn;
+    } else if (turns === 2) {
+      column = oldWidth - 1 - oldColumn;
+      row = oldHeight - 1 - oldRow;
+    } else if (turns === 3) {
+      column = oldRow;
+      row = oldWidth - 1 - oldColumn;
+    }
+
+    column = Math.min(newWidth - 1, column);
+    row = Math.min(newHeight - 1, row);
+    const level = pallet.level ?? 1;
+    let levelCells = occupiedByLevel.get(level);
+    if (!levelCells) {
+      levelCells = new Set();
+      occupiedByLevel.set(level, levelCells);
+    }
+
+    if (levelCells.has(`${column},${row}`)) {
+      let nearest: { column: number; row: number; distance: number } | null = null;
+      for (let candidateRow = 0; candidateRow < newHeight; candidateRow += 1) {
+        for (let candidateColumn = 0; candidateColumn < newWidth; candidateColumn += 1) {
+          if (levelCells.has(`${candidateColumn},${candidateRow}`)) continue;
+          const distance = (candidateColumn - column) ** 2 + (candidateRow - row) ** 2;
+          if (!nearest || distance < nearest.distance) {
+            nearest = { column: candidateColumn, row: candidateRow, distance };
+          }
+        }
+      }
+      if (!nearest) return null;
+      column = nearest.column;
+      row = nearest.row;
+    }
+
+    levelCells.add(`${column},${row}`);
+    positions.push({ id: pallet.id, level, cellColumn: column, cellRow: row });
+  }
+
+  return positions;
+}
+
 export function getGridMetrics({ width, height }: CanvasSize, bayId: BayId) {
   if (width <= 0 || height <= 0) return null;
 

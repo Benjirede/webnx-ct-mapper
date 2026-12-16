@@ -4,6 +4,7 @@ import {
   PALLET_STATUS_GLYPHS,
   PALLET_STATUS_LABELS,
   type PhysicalPallet,
+  type ResizeCorner,
 } from "./types";
 import { CELL_HEIGHT, CELL_WIDTH } from "./layoutPositions";
 import styles from "./PalletSlot.module.css";
@@ -12,6 +13,13 @@ import {
   PALLET_STATUS_BADGES,
   PALLET_STATUS_STYLES,
 } from "./floorItemStyles";
+
+const RESIZE_CORNERS = [
+  { corner: "nw", label: "top left", className: styles.resizeHandleNorthWest },
+  { corner: "ne", label: "top right", className: styles.resizeHandleNorthEast },
+  { corner: "sw", label: "bottom left", className: styles.resizeHandleSouthWest },
+  { corner: "se", label: "bottom right", className: styles.resizeHandleSouthEast },
+] as const;
 
 interface Props {
   slot: PhysicalPallet;
@@ -28,12 +36,17 @@ interface Props {
   onItemPointerDown: (event: React.PointerEvent<HTMLButtonElement>, slot: PhysicalPallet) => void;
   onItemPointerMove: (event: React.PointerEvent<HTMLButtonElement>) => void;
   onItemPointerUp: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onResizePointerDown: (event: React.PointerEvent<HTMLButtonElement>, slot: PhysicalPallet, corner: ResizeCorner) => void;
+  onResizePointerMove: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onResizePointerUp: (event: React.PointerEvent<HTMLButtonElement>) => void;
+  onResizePointerCancel: (event: React.PointerEvent<HTMLButtonElement>) => void;
 }
 
 export default function PalletSlot({
   slot, isAdminMode, isSelected, matchesSearch, scale, storedCount, isExpanded,
   onSelect, onPalletDrop, onItemDragStart, onItemDragEnd,
   onItemPointerDown, onItemPointerMove, onItemPointerUp,
+  onResizePointerDown, onResizePointerMove, onResizePointerUp, onResizePointerCancel,
 }: Props) {
   const levelCount = getLevelCount(slot);
   const isContainer = levelCount > 0;
@@ -47,6 +60,13 @@ export default function PalletSlot({
   const wallThickness = 10;
   const wallWidth = isHorizontalWall ? slot.widthCells * CELL_WIDTH + wallThickness : wallThickness;
   const wallHeight = isHorizontalWall ? wallThickness : slot.heightCells * CELL_HEIGHT + wallThickness;
+  const resizeCorners = isWall
+    ? RESIZE_CORNERS.filter(({ corner }) =>
+        isHorizontalWall
+          ? corner === "nw" || corner === "ne"
+          : corner === "nw" || corner === "sw"
+      )
+    : RESIZE_CORNERS;
 
   const handleDragStart = (e: React.DragEvent) => {
     e.dataTransfer.setData("text/source-id", slot.id);
@@ -106,18 +126,28 @@ export default function PalletSlot({
           ? `${PALLET_STATUS_LABELS[status]}${slot.projectId ? ` · ${slot.projectId}` : ""}`
           : undefined}
         onClick={() => onSelect(slot)}
-        draggable={!isAdminMode && slot.itemType === "pallet" && slot.isOccupied}
+        draggable={slot.itemType === "pallet" && slot.isOccupied}
         onDragStart={handleDragStart}
         onPointerDown={(event) => {
-          if (isAdminMode) onItemPointerDown(event, slot);
+          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
+            onItemPointerDown(event, slot);
+          }
         }}
         onPointerMove={(event) => {
-          if (isAdminMode) onItemPointerMove(event);
+          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
+            onItemPointerMove(event);
+          }
         }}
         onPointerUp={(event) => {
-          if (isAdminMode) onItemPointerUp(event);
+          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
+            onItemPointerUp(event);
+          }
         }}
-        onPointerCancel={onItemDragEnd}
+        onPointerCancel={() => {
+          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
+            onItemDragEnd();
+          }
+        }}
         style={{
           width: `${isWall ? wallWidth : Math.max(32, slot.widthCells * CELL_WIDTH - 8)}px`,
           height: `${isWall ? wallHeight : Math.max(28, slot.heightCells * CELL_HEIGHT - 8)}px`,
@@ -171,6 +201,19 @@ export default function PalletSlot({
           </span>
         )}
       </button>
+      {isAdminMode && resizeCorners.map(({ corner, label, className }) => (
+        <button
+          key={corner}
+          type="button"
+          aria-label={`Resize ${slot.id} from the ${label} corner`}
+          title={`Drag the ${label} corner to resize ${slot.id}`}
+          onPointerDown={(event) => onResizePointerDown(event, slot, corner)}
+          onPointerMove={onResizePointerMove}
+          onPointerUp={onResizePointerUp}
+          onPointerCancel={onResizePointerCancel}
+          className={`${styles.resizeHandle} ${className}`}
+        />
+      ))}
     </div>
   );
 }

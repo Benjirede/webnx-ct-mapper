@@ -44,6 +44,7 @@ export default function FloorGrid() {
             onClearSelection={layout.clearSelection}
             onPalletDrop={layout.movePallet}
             onZoneMove={layout.moveZone}
+            onResizeItem={layout.resizeItem}
             onCanvasSizeChange={layout.setCanvasSize}
             isPlacingItem={layout.isPlacingItem}
             pendingFootprint={layout.pendingFootprint}
@@ -52,7 +53,7 @@ export default function FloorGrid() {
             onFootprintChange={layout.setPendingFootprint}
             onFinishPlacement={layout.finishItemPlacement}
             shelfContents={layout.shelfContents}
-            expandedShelfId={layout.expandedShelfId}
+            expandedShelfIds={layout.expandedShelfIds}
             onCloseShelf={layout.closeShelf}
             onShelfDrop={layout.moveToShelf}
             onShelfPalletDrop={layout.takeOffShelf}

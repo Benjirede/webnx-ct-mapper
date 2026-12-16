@@ -14,6 +14,8 @@ export interface GridFootprint {
   wallOrientation?: WallOrientation;
 }
 
+export type ResizeCorner = "nw" | "ne" | "sw" | "se";
+
 export type WallOrientation = "horizontal" | "vertical";
 
 export interface ShelfPlacement {

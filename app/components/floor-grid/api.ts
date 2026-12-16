@@ -2,6 +2,24 @@ import { PhysicalPallet } from "./types";
 
 const ENDPOINT = "/api/layout-data";
 
+interface ShelfChildVersion {
+  id: string;
+  level: number;
+  cellColumn: number;
+  cellRow: number;
+  version: number;
+}
+
+function isShelfChildVersion(value: unknown): value is ShelfChildVersion {
+  if (!value || typeof value !== "object") return false;
+  const child = value as Record<string, unknown>;
+  return typeof child.id === "string" &&
+    typeof child.level === "number" &&
+    typeof child.cellColumn === "number" &&
+    typeof child.cellRow === "number" &&
+    typeof child.version === "number";
+}
+
 export async function fetchLayout(): Promise<PhysicalPallet[] | null> {
   const res = await fetch(ENDPOINT);
   const data = await res.json();
@@ -14,6 +32,7 @@ export async function postSlot(payload: object): Promise<{
   version?: number;
   sourceVersion?: number;
   targetVersion?: number;
+  children?: ShelfChildVersion[];
 }> {
   const res = await fetch(ENDPOINT, {
     method: "POST",
@@ -26,6 +45,7 @@ export async function postSlot(payload: object): Promise<{
     version?: unknown;
     sourceVersion?: unknown;
     targetVersion?: unknown;
+    children?: unknown;
   } | null;
   if (!res.ok) {
     return {
@@ -39,6 +59,9 @@ export async function postSlot(payload: object): Promise<{
     ...(typeof data?.version === "number" ? { version: data.version } : {}),
     ...(typeof data?.sourceVersion === "number" ? { sourceVersion: data.sourceVersion } : {}),
     ...(typeof data?.targetVersion === "number" ? { targetVersion: data.targetVersion } : {}),
+    ...(Array.isArray(data?.children) && data.children.every(isShelfChildVersion)
+      ? { children: data.children }
+      : {}),
   };
 }
 
