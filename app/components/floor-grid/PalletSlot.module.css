@@ -237,28 +237,52 @@
 .desk {
   border-color: #b45309;
   border-radius: 0.25rem;
-  background: #92400e;
+  background:
+    /* top edge highlight */
+    linear-gradient(rgb(255 255 255 / 0.3), rgb(255 255 255 / 0.3)) top / 100% 1px no-repeat,
+    /* bottom edge thickness */
+    linear-gradient(rgb(0 0 0 / 0.28), rgb(0 0 0 / 0.28)) bottom / 100% 0.14rem no-repeat,
+    /* light from above */
+    linear-gradient(to bottom, rgb(255 255 255 / 0.12), transparent 45%, rgb(0 0 0 / 0.16)),
+    /* wood grain: dark lines */
+    repeating-linear-gradient(0deg, transparent 0 0.31rem, rgb(0 0 0 / 0.1) 0.31rem 0.36rem),
+    /* wood grain: faint light lines at an uneven spacing */
+    repeating-linear-gradient(0deg, transparent 0 0.79rem, rgb(255 220 170 / 0.09) 0.79rem 0.86rem),
+    #92400e;
   color: #fff;
 }
  
 .shelf {
   border-color: #fed7aa;
-  border-radius: 0.2rem;
-  background-color: #ea580c;
-  background-image: repeating-linear-gradient(
-    to bottom,
-    transparent 0,
-    transparent 1.1rem,
-    rgb(255 247 237 / 0.3) 1.1rem,
-    rgb(255 247 237 / 0.3) 1.2rem
-  );
+  border-radius: 0.15rem;
+  background:
+    linear-gradient(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.35)) left / 0.25rem 100% no-repeat,
+    linear-gradient(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.35)) right / 0.25rem 100% no-repeat,
+    linear-gradient(rgb(255 247 237 / 0.55), rgb(255 247 237 / 0.55)) top / 100% 0.1rem no-repeat,
+    linear-gradient(
+      to bottom,
+      transparent calc(100% - 0.1rem),
+      rgb(255 247 237 / 0.55) calc(100% - 0.1rem)
+    ) center top / 100% calc(100% / var(--levels, 3)) no-repeat round,
+    #ea580c;
   color: #111827;
 }
  
 .rack {
-  border-color: #e2e8f0;
-  border-radius: 0.2rem;
-  background: #0b0f19;
+  border-color: rgb(226 232 240 / 0.5);
+  border-radius: 0.1rem;
+  background:
+    radial-gradient(circle at 50% 0.47rem, #34d399 0 1.5px, transparent 2px) right top / 0.3rem 0.8rem no-repeat round,
+    radial-gradient(circle at 50% 0.47rem, rgb(248 250 252 / 0.55) 0 1px, transparent 1.5px) left top / 0.3rem 0.8rem no-repeat round,
+    linear-gradient(
+      to bottom,
+      transparent 0 0.14rem,
+      rgb(248 250 252 / 0.22) 0.14rem calc(0.14rem + 1px),
+      rgb(248 250 252 / 0.07) calc(0.14rem + 1px) 100%
+    ) center top / calc(100% - 0.6rem) 0.8rem no-repeat round,
+    linear-gradient(rgb(248 250 252 / 0.12), rgb(248 250 252 / 0.12)) left / 0.3rem 100% no-repeat,
+    linear-gradient(rgb(248 250 252 / 0.12), rgb(248 250 252 / 0.12)) right / 0.3rem 100% no-repeat,
+    #0b0f19;
   color: #f8fafc;
 }
  
