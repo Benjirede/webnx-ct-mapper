@@ -157,7 +157,7 @@ export default function InspectorPanel({
 
         {isPallet ? (
           <div className="space-y-1">
-            <label htmlFor="inspector-project" className="text-xs text-gray-400 font-mono block">PALLET NAME</label>
+            <label htmlFor="inspector-project" className="text-xs text-gray-400 font-mono block">PROJECT NAME</label>
             {slot.parentId && (
               <p className="text-xs text-gray-400">
                 Stored on {slot.parentId}, level {slot.level ?? 1}. Clear the name and save to remove it from the shelf.
@@ -242,7 +242,7 @@ export default function InspectorPanel({
         {isPallet && (
           <div className="space-y-1">
             <label htmlFor="inspector-status" className="block text-xs font-mono text-gray-400">
-              PALLET STATUS
+              STATUS
             </label>
             <select
               id="inspector-status"
@@ -259,7 +259,7 @@ export default function InspectorPanel({
 
         <div className="space-y-1">
           <label htmlFor="inspector-notes" className="text-xs text-gray-400 font-mono block">
-            {isPallet ? "PALLET CONTENTS" : "NOTES"}
+            {isPallet ? "CONTENTS" : "NOTES"}
           </label>
           <textarea
             id="inspector-notes"

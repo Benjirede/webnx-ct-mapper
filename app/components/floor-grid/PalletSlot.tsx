@@ -1,19 +1,20 @@
 import {
-  FLOOR_ITEM_LABELS,
   getLevelCount,
-  PALLET_STATUS_GLYPHS,
   PALLET_STATUS_LABELS,
   type PhysicalPallet,
   type ResizeCorner,
 } from "./types";
 import { CELL_HEIGHT, CELL_WIDTH } from "./layoutPositions";
 import styles from "./PalletSlot.module.css";
-import {
-  FLOOR_ITEM_STYLES,
-  PALLET_STATUS_BADGES,
-  PALLET_STATUS_STYLES,
-} from "./floorItemStyles";
+import { FLOOR_ITEM_STYLES, PALLET_STATUS_STYLES } from "./floorItemStyles";
 
+// All item sizes are in pixels.
+const WALL_THICKNESS = 10; 
+const ITEM_GAP = 8; 
+const MIN_ITEM_WIDTH = 32; 
+const MIN_ITEM_HEIGHT = 28;
+
+// corners for resizing items
 const RESIZE_CORNERS = [
   { corner: "nw", label: "top left", className: styles.resizeHandleNorthWest },
   { corner: "ne", label: "top right", className: styles.resizeHandleNorthEast },
@@ -21,15 +22,78 @@ const RESIZE_CORNERS = [
   { corner: "se", label: "bottom right", className: styles.resizeHandleSouthEast },
 ] as const;
 
+// Walls only stretch along their length, so they get one handle at each end.
+const HORIZONTAL_WALL_CORNERS = RESIZE_CORNERS.filter(
+  ({ corner }) => corner === "nw" || corner === "ne",
+);
+const VERTICAL_WALL_CORNERS = RESIZE_CORNERS.filter(
+  ({ corner }) => corner === "nw" || corner === "sw",
+);
+
+/** Uses  saved orientation if present, guesses based on the item's width and height. */
+function isHorizontalWall(slot: PhysicalPallet) {
+  return slot.wallOrientation
+    ? slot.wallOrientation === "horizontal"
+    : slot.widthCells > slot.heightCells;
+}
+
+/** On-screen size of an item, converted from grid cells. */
+function getItemSize(slot: PhysicalPallet) {
+  if (slot.itemType === "wall") {
+    // The extra thickness lets the ends of joining walls overlap at corners.
+    return isHorizontalWall(slot)
+      ? { width: slot.widthCells * CELL_WIDTH + WALL_THICKNESS, height: WALL_THICKNESS }
+      : { width: WALL_THICKNESS, height: slot.heightCells * CELL_HEIGHT + WALL_THICKNESS };
+  }
+
+  return {
+    width: Math.max(MIN_ITEM_WIDTH, slot.widthCells * CELL_WIDTH - ITEM_GAP),
+    height: Math.max(MIN_ITEM_HEIGHT, slot.heightCells * CELL_HEIGHT - ITEM_GAP),
+  };
+}
+
+/**
+ * Replaces the browser's default drag preview with a copy that matches the
+ * item's on-screen scale.
+ */
+function setScaledDragImage(event: React.DragEvent, scale: number) {
+  const source = event.currentTarget;
+  const rect = source.getBoundingClientRect();
+  const preview = source.cloneNode(true) as HTMLElement;
+
+  Object.assign(preview.style, {
+    position: "fixed",
+    left: `${rect.left}px`,
+    top: `${rect.top}px`,
+    zIndex: "-1",
+    pointerEvents: "none",
+    transform: `scale(${scale})`,
+    transformOrigin: "top left",
+  });
+
+  document.body.appendChild(preview);
+  event.dataTransfer.setDragImage(
+    preview,
+    (event.clientX - rect.left) * scale,
+    (event.clientY - rect.top) * scale,
+  );
+  // The copy must be in the DOM while the browser captures it, so remove it after.
+  window.setTimeout(() => preview.remove(), 0);
+}
+
 interface Props {
   slot: PhysicalPallet;
   isAdminMode: boolean;
   isSelected: boolean;
   matchesSearch: boolean;
+  /** Visual scale of the item; 1 means unscaled. */
   scale: number;
+  /** How many of a shelf or rack's spaces are filled. */
   storedCount: number;
+  /** Whether a shelf or rack is currently opened. */
   isExpanded: boolean;
   onSelect: (slot: PhysicalPallet) => void;
+  /** A pallet's contents were dropped onto this one (view mode only). */
   onPalletDrop: (sourceId: string, target: PhysicalPallet) => void;
   onItemDragStart: (slot: PhysicalPallet) => void;
   onItemDragEnd: () => void;
@@ -42,74 +106,81 @@ interface Props {
   onResizePointerCancel: (event: React.PointerEvent<HTMLButtonElement>) => void;
 }
 
+/** A single item on the floor plan: pallet, shelf, rack, desk, wall and so on. */
 export default function PalletSlot({
   slot, isAdminMode, isSelected, matchesSearch, scale, storedCount, isExpanded,
   onSelect, onPalletDrop, onItemDragStart, onItemDragEnd,
   onItemPointerDown, onItemPointerMove, onItemPointerUp,
   onResizePointerDown, onResizePointerMove, onResizePointerUp, onResizePointerCancel,
 }: Props) {
+  const isPallet = slot.itemType === "pallet";
+  const isWall = slot.itemType === "wall";
+  const isOccupiedPallet = isPallet && slot.isOccupied;
+  // Occupied pallets use native drag and drop; in admin mode, everything else
+  // is moved with pointer events.
+  const usesPointerMove = isAdminMode && !isOccupiedPallet;
+
   const levelCount = getLevelCount(slot);
   const isContainer = levelCount > 0;
   const capacity = slot.widthCells * slot.heightCells * levelCount;
+
   const status = slot.status ?? "empty";
-  const isWall = slot.itemType === "wall";
-  const isHorizontalWall = isWall &&
-    (slot.wallOrientation
-      ? slot.wallOrientation === "horizontal"
-      : slot.widthCells > slot.heightCells);
-  const wallThickness = 10;
-  const wallWidth = isHorizontalWall ? slot.widthCells * CELL_WIDTH + wallThickness : wallThickness;
-  const wallHeight = isHorizontalWall ? wallThickness : slot.heightCells * CELL_HEIGHT + wallThickness;
-  const resizeCorners = isWall
-    ? RESIZE_CORNERS.filter(({ corner }) =>
-        isHorizontalWall
-          ? corner === "nw" || corner === "ne"
-          : corner === "nw" || corner === "sw"
-      )
-    : RESIZE_CORNERS;
+  const statusLabel = PALLET_STATUS_LABELS[status];
 
-  const handleDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData("text/source-id", slot.id);
-    e.dataTransfer.setData("text/drag-type", isAdminMode ? "move-zone" : "move-payload");
+  // Status isn't printed on the card, so expose it to screen readers and on hover.
+  const ariaLabel = isPallet
+    ? [slot.id, statusLabel, slot.projectId].filter(Boolean).join(", ")
+    : isWall ? "Wall" : slot.id;
+  const tooltip = isPallet
+    ? [statusLabel, slot.projectId].filter(Boolean).join(" · ")
+    : undefined;
+
+  // Bottom line: stored count for shelves and racks, item ID for pallets.
+  const bottomText = isContainer
+    ? `${storedCount}/${capacity} ${isExpanded ? "\u25B4" : "\u25BE"}`
+    : isPallet ? slot.projectId : undefined;
+
+  const resizeCorners = !isWall
+    ? RESIZE_CORNERS
+    : isHorizontalWall(slot) ? HORIZONTAL_WALL_CORNERS : VERTICAL_WALL_CORNERS;
+
+  const buttonClassName = [
+    styles.slotButton,
+    FLOOR_ITEM_STYLES[slot.itemType],
+    isPallet && PALLET_STATUS_STYLES[status],
+    isAdminMode ? styles.adminMode : isOccupiedPallet && styles.draggable,
+    isSelected && !isWall && styles.selected,
+    matchesSearch && styles.searchMatch,
+  ].filter(Boolean).join(" ");
+
+  const handleDragStart = (event: React.DragEvent) => {
+    event.dataTransfer.setData("text/source-id", slot.id);
+    event.dataTransfer.setData("text/drag-type", isAdminMode ? "move-zone" : "move-payload");
     onItemDragStart(slot);
-
-    const button = e.currentTarget;
-    const rect = button.getBoundingClientRect();
-    const dragImage = button.cloneNode(true) as HTMLButtonElement;
-    dragImage.style.position = "fixed";
-    dragImage.style.left = `${rect.left}px`;
-    dragImage.style.top = `${rect.top}px`;
-    dragImage.style.zIndex = "-1";
-    dragImage.style.pointerEvents = "none";
-    dragImage.style.transform = `scale(${scale})`;
-    dragImage.style.transformOrigin = "top left";
-    document.body.appendChild(dragImage);
-    e.dataTransfer.setDragImage(
-      dragImage,
-      (e.clientX - rect.left) * scale,
-      (e.clientY - rect.top) * scale,
-    );
-    window.setTimeout(() => dragImage.remove(), 0);
+    setScaledDragImage(event, scale);
   };
 
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    const dragType = e.dataTransfer.getData("text/drag-type");
-    const sourceId = e.dataTransfer.getData("text/source-id");
-    if (isAdminMode || dragType !== "move-payload" || slot.itemType !== "pallet") return;
-    e.stopPropagation();
+  const handleDrop = (event: React.DragEvent) => {
+    event.preventDefault();
+    const dragType = event.dataTransfer.getData("text/drag-type");
+    const sourceId = event.dataTransfer.getData("text/source-id");
+    // Anything not handled here keeps bubbling to the parent.
+    if (isAdminMode || !isPallet || dragType !== "move-payload") return;
+    event.stopPropagation();
     onPalletDrop(sourceId, slot);
   };
 
   return (
     <div
+      // Position and size are calculated per item, so they stay inline.
       style={{
         left: `${slot.xPos}%`,
         top: `${slot.yPos}%`,
-        ...(scale === 1 ? {} : { transform: `translate(-50%, -50%) scale(${scale})` }),
+        transform: scale === 1 ? undefined : `translate(-50%, -50%) scale(${scale})`,
       }}
       data-floor-slot-id={slot.id}
-      onDragOver={(e) => e.preventDefault()}
+      // Cancelling dragover is what allows a drop to happen.
+      onDragOver={(event) => event.preventDefault()}
       onDrop={handleDrop}
       onDragEnd={onItemDragEnd}
       className={`${styles.positioner} ${isWall ? styles.wallPositioner : ""}`}
@@ -117,90 +188,27 @@ export default function PalletSlot({
       <button
         type="button"
         aria-expanded={isContainer ? isExpanded : undefined}
-        aria-label={slot.itemType === "pallet"
-          ? `${slot.id}, ${PALLET_STATUS_LABELS[status]}${slot.projectId ? `, ${slot.projectId}` : ""}`
-          : isWall
-            ? "Wall"
-            : slot.id}
-        title={slot.itemType === "pallet"
-          ? `${PALLET_STATUS_LABELS[status]}${slot.projectId ? ` · ${slot.projectId}` : ""}`
-          : undefined}
+        aria-label={ariaLabel}
+        title={tooltip}
         onClick={() => onSelect(slot)}
-        draggable={slot.itemType === "pallet" && slot.isOccupied}
+        draggable={isOccupiedPallet}
         onDragStart={handleDragStart}
-        onPointerDown={(event) => {
-          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
-            onItemPointerDown(event, slot);
-          }
-        }}
-        onPointerMove={(event) => {
-          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
-            onItemPointerMove(event);
-          }
-        }}
-        onPointerUp={(event) => {
-          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
-            onItemPointerUp(event);
-          }
-        }}
-        onPointerCancel={() => {
-          if (isAdminMode && !(slot.itemType === "pallet" && slot.isOccupied)) {
-            onItemDragEnd();
-          }
-        }}
-        style={{
-          width: `${isWall ? wallWidth : Math.max(32, slot.widthCells * CELL_WIDTH - 8)}px`,
-          height: `${isWall ? wallHeight : Math.max(28, slot.heightCells * CELL_HEIGHT - 8)}px`,
-        }}
-        className={`${styles.slotButton} ${FLOOR_ITEM_STYLES[slot.itemType]} ${
-          slot.itemType === "pallet" ? PALLET_STATUS_STYLES[status] : ""
-        } shadow-lg ${
-          isAdminMode
-            ? "cursor-move"
-            : slot.itemType === "pallet"
-              ? slot.isOccupied
-                ? "cursor-grab active:cursor-grabbing"
-                : "cursor-pointer"
-              : "cursor-pointer"
-        } ${isSelected && !isWall ? "ring-2 ring-emerald-400 z-10 scale-105" : ""} ${
-          matchesSearch ? styles.searchMatch : ""
-        }`}
+        onPointerDown={usesPointerMove ? (event) => onItemPointerDown(event, slot) : undefined}
+        onPointerMove={usesPointerMove ? onItemPointerMove : undefined}
+        onPointerUp={usesPointerMove ? onItemPointerUp : undefined}
+        onPointerCancel={usesPointerMove ? onItemDragEnd : undefined}
+        style={getItemSize(slot)}
+        className={buttonClassName}
       >
-        {!isWall && <div className="flex justify-between items-start w-full">
-          <span className="text-[9px] font-mono bg-gray-950/80 text-gray-100 px-1 rounded font-bold truncate max-w-[70px]">
-            {slot.id}
-          </span>
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              isAdminMode ? "bg-amber-300" : slot.isOccupied ? "bg-amber-300 animate-pulse" : "bg-white/70"
-            }`}
-          ></span>
-        </div>}
-        {isWall ? null : slot.itemType === "pallet" ? (
-          <div className={styles.palletCardDetails}>
-            <span className={`${styles.palletStatusLabel} truncate`}>
-              {PALLET_STATUS_GLYPHS[status] && (
-                <span
-                  aria-hidden="true"
-                  className={PALLET_STATUS_BADGES[status] ?? ""}
-                >
-                  {PALLET_STATUS_GLYPHS[status]}
-                </span>
-              )}
-              <span className="truncate">{PALLET_STATUS_LABELS[status]}</span>
-            </span>
-            {slot.projectId && (
-              <span className={styles.palletProjectId}>ID: {slot.projectId}</span>
-            )}
-          </div>
-        ) : (
-          <span className="truncate text-[9px] font-medium">
-            {isContainer
-              ? `${storedCount}/${capacity} stored ${isExpanded ? "\u25B4" : "\u25BE"}`
-              : FLOOR_ITEM_LABELS[slot.itemType]}
-          </span>
+        {!isWall && (
+          <>
+            <span className={styles.itemName}>{slot.id}</span>
+            {bottomText && <span className={styles.itemId}>{bottomText}</span>}
+          </>
         )}
       </button>
+
+      {/* Handles are siblings of the item button: buttons can't be nested. */}
       {isAdminMode && resizeCorners.map(({ corner, label, className }) => (
         <button
           key={corner}

@@ -4,15 +4,12 @@ import {
   FLOOR_ITEM_LABELS,
   getLevelCount,
   matchesSearchQuery,
-  PALLET_STATUS_GLYPHS,
   PALLET_STATUS_LABELS,
   type PhysicalPallet,
 } from "./types";
+// Only shares the card shape and search highlight with the floor grid.
 import slotStyles from "./PalletSlot.module.css";
-import {
-  PALLET_STATUS_BADGES,
-  PALLET_STATUS_STYLES,
-} from "./floorItemStyles";
+import { PALLET_STATUS_STYLES } from "./floorItemStyles";
 
 const PANEL_MIN_WIDTH = 248;
 const PANEL_PADDING = 12;
@@ -61,9 +58,10 @@ export default function ShelfView({
     initialY: 0,
   });
 
-  // Reset custom drag position whenever a different shelf is opened
+  // A newly opened shelf starts centered, on level 1
   useEffect(() => {
     setPosition(null);
+    setLevel(1);
   }, [shelf.id]);
 
   useEffect(() => {
@@ -238,6 +236,7 @@ export default function ShelfView({
             const pallet = byCell.get(key);
             const isHover = hoverCell === key;
             const palletStatus = pallet?.status ?? "empty";
+            const statusLabel = PALLET_STATUS_LABELS[palletStatus];
             const isSelectedPlacement = selectedShelfPlacement?.level === activeLevel &&
               selectedShelfPlacement.column === column &&
               selectedShelfPlacement.row === row;
@@ -264,7 +263,8 @@ export default function ShelfView({
                   if (!sourceId) return;
                   onDropPallet(sourceId, activeLevel, column, row);
                 }}
-                className={`flex items-center justify-center border border-gray-700/70 p-1 transition-colors ${
+                // min sizes stop long text from stretching the grid cell
+                className={`flex min-h-0 min-w-0 items-center justify-center border border-gray-700/70 p-[3px] transition-colors ${
                   isHover ? "bg-emerald-400/20 ring-2 ring-inset ring-emerald-400" : ""
                 }`}
               >
@@ -279,35 +279,21 @@ export default function ShelfView({
                       onPalletDragStart(pallet);
                     }}
                     onDragEnd={onPalletDragEnd}
-                    title={`${PALLET_STATUS_LABELS[palletStatus]}${pallet.projectId ? ` · ${pallet.projectId}` : ""}${pallet.notes ? ` · ${pallet.notes}` : ""}`}
-                    aria-label={`${pallet.id}, ${PALLET_STATUS_LABELS[palletStatus]}${pallet.projectId ? `, ${pallet.projectId}` : ""}`}
-                    className={`flex h-full w-full flex-col justify-between px-1.5 py-1 text-left shadow-lg transition-all ${
-                      "cursor-grab active:cursor-grabbing"
-                    } ${slotStyles.pallet} ${PALLET_STATUS_STYLES[palletStatus]} ${
+                    // Status isn't printed on the card, so it's shown on hover
+                    title={[pallet.id, statusLabel, pallet.projectId, pallet.notes].filter(Boolean).join(" · ")}
+                    aria-label={[pallet.id, statusLabel, pallet.projectId].filter(Boolean).join(", ")}
+                    className={`flex h-full w-full min-w-0 cursor-grab flex-col items-start justify-between overflow-hidden p-2 text-left font-mono text-[9px] shadow-lg transition-all active:cursor-grabbing ${
+                      slotStyles.pallet
+                    } ${PALLET_STATUS_STYLES[palletStatus]} ${
                       selectedId === pallet.id ? "ring-2 ring-emerald-400" : ""
                     } ${
-                      matchesSearchQuery(pallet, query)
-                        ? "ring-4 ring-cyan-400 animate-bounce"
-                        : ""
+                      matchesSearchQuery(pallet, query) ? slotStyles.searchMatch : ""
                     }`}
                   >
-                    <span className="truncate rounded bg-gray-950/80 px-1 text-[9px] font-mono font-bold text-gray-100">{pallet.id}</span>
-                    <div className={slotStyles.palletCardDetails}>
-                      <span className={`${slotStyles.palletStatusLabel} truncate`}>
-                        {PALLET_STATUS_GLYPHS[palletStatus] && (
-                          <span
-                            aria-hidden="true"
-                            className={PALLET_STATUS_BADGES[palletStatus] ?? ""}
-                          >
-                            {PALLET_STATUS_GLYPHS[palletStatus]}
-                          </span>
-                        )}
-                        <span className="truncate">{PALLET_STATUS_LABELS[palletStatus]}</span>
-                      </span>
-                      {pallet.projectId && (
-                        <span className={slotStyles.palletProjectId}>ID: {pallet.projectId}</span>
-                      )}
-                    </div>
+                    <span className="max-w-full truncate rounded bg-gray-950/80 px-1 font-bold text-gray-100">{pallet.id}</span>
+                    {pallet.projectId && (
+                      <span className="max-w-full truncate font-medium">{pallet.projectId}</span>
+                    )}
                   </button>
                 ) : isAdminMode && (isPlacingItem || isSelectedPlacement) ? (
                   <button
